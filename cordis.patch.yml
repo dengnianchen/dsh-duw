@@ -13,7 +13,6 @@
 #                  no index of its own, so the first open needs no rescan;
 #                  default true
 #   maxDepth       deepest ring the page may request, 1–8; default 8
-#   reservedScanMs upper bound the Host reserves for one scan; default 300000
 - insert:
     - id: duw
       name: '@dyapple/dsh-duw'
