@@ -83,6 +83,20 @@ export function apply(ctx, rawConfig) {
   /** Resolve one session's working directory (the workspace root). */
   function workspacePathOf(sessionId) {
     if (typeof sessionId !== 'string' || sessionId === '') return null
+    // A restored session has no live Agent yet, so the durable workspace
+    // registry (sessionIds indexed by canonical cwd) answers first.
+    const registry = ctx.get('workspaceRegistry')
+    if (registry !== undefined) {
+      try {
+        for (const workspace of registry.list()) {
+          if (Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId)) {
+            if (typeof workspace.path === 'string' && workspace.path !== '') return workspace.path
+          }
+        }
+      } catch {
+        // Fall through to the live-session lookup.
+      }
+    }
     const sessions = ctx.get('sessions')
     const session = sessions?.get?.(sessionId)
     if (session === undefined || session === null) return null
