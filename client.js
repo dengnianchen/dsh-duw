@@ -773,15 +773,16 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** Sidebar button: open the current view in the main panel. */
+    /** Sidebar button: open this directory in the main panel (external-link glyph). */
     function OpenMainIcon({ size = 14 }) {
       return h('svg', {
         width: size, height: size, viewBox: '0 0 16 16', fill: 'none',
         stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round',
         'stroke-linejoin': 'round', 'aria-hidden': true,
       },
-        h('rect', { x: 1.5, y: 2.5, width: 8, height: 11, rx: 1.5 }),
-        h('path', { d: 'M10.5 5.5h4M11.5 3.5l3 2-3 2' }),
+        h('path', { d: 'M9.5 2.5h4v4' }),
+        h('path', { d: 'M13.5 2.5 7.5 8.5' }),
+        h('path', { d: 'M12 9.2v3.3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.3' }),
       )
     }
 
@@ -914,7 +915,7 @@ window.__ModuleLoader__.load({
           onGo: (target) => { void model.navigate(target) },
           onUp: model.goUp,
           onAnalyze: (rebuild) => { void model.analyze(rebuild) },
-          onOpenMain,
+          onOpenMain: () => { if (model.path !== null) onOpenMain(model.path) },
         }),
         model.phase === 'app' && model.listing !== null
           ? h(StatsLine, { model, t, inline: false })
@@ -957,6 +958,17 @@ window.__ModuleLoader__.load({
       const model = useDuwModel(t, 'main')
       const rootRef = React.useRef(null)
       const [compact, setCompact] = React.useState(false)
+
+      // A sidebar's "open in main" click persisted the path and also fires this
+      // event, so an already-mounted panel jumps there without a remount.
+      React.useEffect(() => {
+        const handler = (event) => {
+          const target = event?.detail?.path
+          if (typeof target === 'string' && target !== '') void model.load(target)
+        }
+        window.addEventListener('dsh-duw:open-path', handler)
+        return () => window.removeEventListener('dsh-duw:open-path', handler)
+      }, [model.load])
 
       React.useEffect(() => {
         const element = rootRef.current
@@ -1199,8 +1211,21 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'duw: dictionaries')
         const t = ctx.locale.bind(NS)
 
-        /** Open the main panel from the right sidebar tab. */
-        const openMain = () => {
+        /**
+         * Open the main panel at `targetPath` (the directory the sidebar is
+         * showing). The path is persisted first so a fresh mount picks it up,
+         * and an event covers an already-mounted panel.
+         */
+        const openMain = async (targetPath) => {
+          const target = typeof targetPath === 'string' && targetPath !== '' ? targetPath : null
+          if (target !== null) {
+            try {
+              await postJson('/ui-state', { mainPath: target })
+            } catch {
+              // Still open the panel; it will fall back to its remembered path.
+            }
+            window.dispatchEvent(new CustomEvent('dsh-duw:open-path', { detail: { path: target } }))
+          }
           const layout = ctx.get('layout')
           if (layout !== undefined) layout.selectPanel(PANEL_ID)
         }
