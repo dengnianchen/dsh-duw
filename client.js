@@ -327,6 +327,10 @@ window.__ModuleLoader__.load({
             answer = await postJson('/scan', { path: target, rebuild: rebuild === true })
           } catch (failure) {
             if (!aliveRef.current) return false
+            if (attempt < 3) {
+              await sleep(400)
+              continue
+            }
             setError(failure.message)
             setPhase('error')
             return false
@@ -360,15 +364,24 @@ window.__ModuleLoader__.load({
       const openWorkspace = React.useCallback(async (sessionId) => {
         if (!aliveRef.current) return
         setError(null)
+        // The workspace registry may still be building its index right after a
+        // Host restart, so a null answer is retried briefly before failing.
         let workspace = null
-        try {
-          const payload = await getJson(`/workspace?sessionId=${encodeURIComponent(sessionId ?? '')}`)
-          workspace = payload.path ?? null
-          if (payload.home) setHome(payload.home)
-        } catch (failure) {
-          setError(failure.message)
-          setPhase('error')
-          return
+        for (let attempt = 0; attempt < 20 && workspace === null; attempt += 1) {
+          if (!aliveRef.current) return
+          try {
+            const payload = await getJson(`/workspace?sessionId=${encodeURIComponent(sessionId ?? '')}`)
+            workspace = payload.path ?? null
+            if (payload.home) setHome(payload.home)
+          } catch (failure) {
+            // A fetch right after a Host restart can fail transiently too.
+            if (attempt >= 19) {
+              setError(failure.message)
+              setPhase('error')
+              return
+            }
+          }
+          if (workspace === null) await sleep(300)
         }
         if (!aliveRef.current) return
         if (!workspace) {
@@ -379,7 +392,7 @@ window.__ModuleLoader__.load({
         setPath(workspace)
         pathRef.current = workspace
         if (await runScan(workspace, true)) await load(workspace)
-      }, [load, mode, t])
+      }, [load, mode, t, runScan])
 
       /** Navigate to a typed path, after checking that it is a directory. */
       const navigate = React.useCallback(async (raw) => {
@@ -547,10 +560,19 @@ window.__ModuleLoader__.load({
         h('span', { className: 'duw-swatch', style: { background: swatch } }),
         onOpen === undefined
           ? h('span', { className: 'duw-name' }, name)
-          : h('button', {
-            type: 'button',
+          : h('span', {
+            // `role=link`: the host's theme paints `button`/`role=button` hovers
+            // with an important pill, which is redundant inside a hovered row.
+            role: 'link',
+            tabIndex: 0,
             className: 'duw-name duw-open',
             onClick: (event) => { event.stopPropagation(); onOpen() },
+            onKeyDown: (event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return
+              event.preventDefault()
+              event.stopPropagation()
+              onOpen()
+            },
             'aria-label': label,
           }, name),
         h('div', { className: 'duw-track' }, h('i', {
@@ -593,27 +615,29 @@ window.__ModuleLoader__.load({
       const denominator = listing.size || 1
       return h('section', { className: 'duw-section' },
         h('h3', null, `${t('dirsLabel')} `, h('span', { className: 'duw-count' }, `(${fmtCount(total)})`)),
-        dirs.length === 0
-          ? h('div', { className: 'duw-empty' }, t('noDirs'))
-          : dirs.map((dir, index) => h(ListRow, {
-            key: dir.path ?? `${dir.name}:${index}`,
-            swatch: sectorColour(index, 1),
-            name: dir.name,
-            title: dir.path ?? dir.name,
-            ratio: (dir.size / denominator) * 100,
-            meta: h('span', null,
-              h('span', null, fmtSize(dir.size)),
-              h('br'),
-              fmtPercent(percent(dir.size, denominator))),
-            onOpen: () => onDive(dir.path),
-            onCopy: () => onCopy(dir.path),
-            hovered: hover !== null && dir.path === hover,
-            onHover: (inside) => onHover?.(inside ? dir.path : null),
-            t,
-          })),
-        listing.dirTruncated > 0
-          ? h('div', { className: 'duw-empty' }, t('truncatedRows', { n: fmtCount(listing.dirTruncated) }))
-          : null,
+        h('div', { className: 'duw-rows', role: 'list' },
+          dirs.length === 0
+            ? h('div', { className: 'duw-empty' }, t('noDirs'))
+            : dirs.map((dir, index) => h(ListRow, {
+              key: dir.path ?? `${dir.name}:${index}`,
+              swatch: sectorColour(index, 1),
+              name: dir.name,
+              title: dir.path ?? dir.name,
+              ratio: (dir.size / denominator) * 100,
+              meta: h('span', null,
+                h('span', null, fmtSize(dir.size)),
+                h('br'),
+                fmtPercent(percent(dir.size, denominator))),
+              onOpen: () => onDive(dir.path),
+              onCopy: () => onCopy(dir.path),
+              hovered: hover !== null && dir.path === hover,
+              onHover: (inside) => onHover?.(inside ? dir.path : null),
+              t,
+            })),
+          listing.dirTruncated > 0
+            ? h('div', { className: 'duw-empty' }, t('truncatedRows', { n: fmtCount(listing.dirTruncated) }))
+            : null,
+        ),
       )
     }
 
@@ -626,25 +650,27 @@ window.__ModuleLoader__.load({
       const denominator = listing.size || 1
       return h('section', { className: 'duw-section' },
         h('h3', null, `${t('filesLabel')} `, h('span', { className: 'duw-count' }, `(${fmtCount(listing.fileTotal ?? files.length)})`)),
-        files.length === 0
-          ? h('div', { className: 'duw-empty' }, t('noFiles'))
-          : files.map((file, index) => h(ListRow, {
-            key: `${file.name}:${index}`,
-            swatch: 'var(--dsw-alias-state-idle-primary)',
-            name: file.name,
-            title: file.name,
-            ratio: (file.size / denominator) * 100,
-            meta: h('span', null,
-              h('span', null, fmtSize(file.size)),
-              h('br'),
-              fmtPercent(percent(file.size, denominator))),
-            onOpen: undefined,
-            onCopy: () => onCopy(joinPath(path, file.name)),
-            t,
-          })),
-        listing.filesTruncated > 0
-          ? h('div', { className: 'duw-empty' }, t('truncatedRows', { n: fmtCount(listing.filesTruncated) }))
-          : null,
+        h('div', { className: 'duw-rows', role: 'list' },
+          files.length === 0
+            ? h('div', { className: 'duw-empty' }, t('noFiles'))
+            : files.map((file, index) => h(ListRow, {
+              key: `${file.name}:${index}`,
+              swatch: 'var(--dsw-alias-state-idle-primary)',
+              name: file.name,
+              title: file.name,
+              ratio: (file.size / denominator) * 100,
+              meta: h('span', null,
+                h('span', null, fmtSize(file.size)),
+                h('br'),
+                fmtPercent(percent(file.size, denominator))),
+              onOpen: undefined,
+              onCopy: () => onCopy(joinPath(path, file.name)),
+              t,
+            })),
+          listing.filesTruncated > 0
+            ? h('div', { className: 'duw-empty' }, t('truncatedRows', { n: fmtCount(listing.filesTruncated) }))
+            : null,
+        ),
       )
     }
 
@@ -894,7 +920,7 @@ window.__ModuleLoader__.load({
           ? h(StatsLine, { model, t, inline: false })
           : null,
         model.phase === 'app' && model.listing !== null
-          ? h('div', { className: 'duw-scroll' },
+          ? h('div', { className: 'duw-lists' },
             h(ListSections, { model, t, showCache: true, footKey: 'footHintSidebar' }),
           )
           : h(MessagePane, {
@@ -1034,7 +1060,7 @@ window.__ModuleLoader__.load({
 .duw-cache{opacity:.75}
 .duw-side-page{border-top:.5px solid var(--dsw-alias-border-l1)}
 .duw-side-page .duw-bar{padding:5px 8px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
-.duw-scroll{flex:1 1 auto;min-height:0;overflow:auto}
+.duw-lists{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .duw-main-page{height:100%}
 .duw-header{flex:none;display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);min-width:0}
 .duw-brand{flex:none;border:none;background:none;padding:2px 4px;border-radius:4px;font-size:14px;font-weight:600;letter-spacing:.04em;color:var(--dsw-alias-brand-primary);cursor:pointer;font-family:inherit}
@@ -1044,15 +1070,18 @@ window.__ModuleLoader__.load({
 .duw-chart{position:relative;width:100%;height:100%;min-height:0;display:flex;align-items:center;justify-content:center}
 .duw-chart svg{width:100%;height:100%;max-height:100%;display:block}
 .duw-tip{position:absolute;pointer-events:none;z-index:5;background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);border-radius:6px;padding:5px 8px;font-size:11px;color:var(--dsw-alias-label-primary);max-width:228px;word-break:break-all;box-shadow:0 4px 14px rgba(0,0,0,.18)}
-.duw-side-panel{flex:0 0 38%;min-width:300px;max-width:560px;border-left:.5px solid var(--dsw-alias-border-l1);overflow:auto;display:flex;flex-direction:column;min-height:0}
-.duw-section{padding:7px 10px 5px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.duw-side-panel{flex:0 0 38%;min-width:300px;max-width:560px;border-left:.5px solid var(--dsw-alias-border-l1);overflow:hidden;display:flex;flex-direction:column;min-height:0}
+.duw-section{flex:1 1 0;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:7px 10px 5px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.duw-rows{flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:stretch}
+.duw-rows .duw-row{flex:0 0 auto}
 .duw-section h3{margin:0 0 4px;font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--dsw-alias-label-secondary);font-weight:600}
 .duw-count{font-weight:400;text-transform:none;letter-spacing:0;opacity:.8;margin-left:4px}
 .duw-row{display:flex;align-items:center;gap:6px;padding:2px 3px;border-radius:4px;min-width:0}
 .duw-row:hover,.duw-row.hovered{background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2))}
 .duw-swatch{flex:0 0 auto;width:8px;height:8px;border-radius:2px}
 .duw-name{flex:0 1 38%;min-width:3em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,monospace;font-size:11px}
-.duw-open{border:none;background:none;color:inherit;font:11px ui-monospace,monospace;text-align:left;padding:0;cursor:pointer;border-radius:3px}
+.duw-open{background:none;border:none;color:inherit}
+.duw-open{font:11px ui-monospace,monospace;text-align:left;padding:0;cursor:pointer;border-radius:3px}
 .duw-open:focus-visible{outline:1px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 .duw-track{flex:1 1 30%;min-width:24px;height:6px;border-radius:3px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
 .duw-track i{display:block;height:100%;border-radius:3px}
@@ -1061,9 +1090,9 @@ window.__ModuleLoader__.load({
 .duw-row:hover .duw-copy,.duw-copy:focus-visible{opacity:1}
 .duw-copy:focus-visible{outline:1px solid var(--dsw-alias-brand-primary)}
 @media (hover:none){.duw-copy{opacity:1}}
-.duw-copy:hover{color:var(--dsw-alias-label-primary)}
+.duw-copy:hover{color:var(--dsw-alias-label-primary);background:none}
 .duw-empty{padding:2px 0;color:var(--dsw-alias-label-secondary);font-style:italic;font-size:11px}
-.duw-foot{padding:6px 10px;color:var(--dsw-alias-label-secondary);font-size:10.5px;opacity:.85}
+.duw-foot{flex:none;padding:6px 10px;color:var(--dsw-alias-label-secondary);font-size:10.5px;opacity:.85}
 .duw-cache-line{opacity:.75;margin-top:2px}
 .duw-msg{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px 16px}
 .duw-msg h2{margin:0;font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary)}

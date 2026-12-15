@@ -21,13 +21,13 @@
 插件页 → **添加插件**，填入：
 
 ```
-github:dengnianchen/dsh-duw#v0.1.0-alpha.2
+github:dengnianchen/dsh-duw#v0.1.0-alpha.3
 ```
 
 或者让 Agent 装同一个规格：
 
 ```text
-plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-alpha.2
+plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-alpha.3
 ```
 
 要求：DSH `0.2.2-rc.3` 或兼容版本，Node ≥ 20。
@@ -47,7 +47,7 @@ plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-a
 
 ### 列表规则
 
-两个面板的子目录与文件列表都**完整展开**：不按数量/大小折叠、不出现 `(其他)`，行数超出显示上限（默认 5000 行/列表）时滚动，并在列表末尾明确提示还有多少项未列出。
+两个面板的子目录与文件列表都**完整展开**：不按数量/大小折叠、不出现 `(其他)`；两个列表各自独立滚动。行数超出显示上限（默认 5000 行/列表）时在列表末尾明确提示还有多少项未列出。
 
 ### 索引
 

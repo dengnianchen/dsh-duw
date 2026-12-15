@@ -1,6 +1,6 @@
 {
   "name": "@dyapple/dsh-duw",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "description": "磁盘空间：右侧栏里的太阳图，逐层下钻看目录占用；索引常驻宿主内存，Agent 可用 duw_scan / duw_list / duw_status 查询同一份数据。",
   "type": "module",
   "main": "index.js",
