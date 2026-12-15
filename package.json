@@ -1,0 +1,64 @@
+{
+  "name": "@dyapple/dsh-duw",
+  "version": "0.1.0-alpha.1",
+  "description": "磁盘空间：右侧栏里的太阳图，逐层下钻看目录占用；索引常驻宿主内存，Agent 可用 duw_scan / duw_list / duw_status 查询同一份数据。",
+  "type": "module",
+  "main": "index.js",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/*.mjs",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "disk-usage",
+    "du",
+    "sunburst",
+    "baobab"
+  ],
+  "license": "MIT",
+  "author": "Nianchen Deng <dengnianchen@msn.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dengnianchen/dsh-duw.git"
+  },
+  "homepage": "https://github.com/dengnianchen/dsh-duw#readme",
+  "bugs": {
+    "url": "https://github.com/dengnianchen/dsh-duw/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  }
+}

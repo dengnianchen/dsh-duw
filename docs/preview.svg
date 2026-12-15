@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" fill="none" role="img" aria-label="Sunburst of directory sizes beside a list of subdirectory bars">
+  <g>
+  <path d="M 150.00 86.00 A 64 64 0 0 1 173.56 209.51 L 162.52 181.61 A 34 34 0 0 0 150.00 116.00 Z" fill="#2f7fbf"/>
+  <path d="M 150.00 56.00 A 94 94 0 0 1 242.39 132.70 L 212.91 138.22 A 64 64 0 0 0 150.00 86.00 Z" fill="#3f9f7c" fill-opacity="0.85"/>
+  <path d="M 216.62 45.42 A 124 124 0 0 1 240.54 65.27 L 218.63 85.77 A 94 94 0 0 0 200.50 70.72 Z" fill="#3f9f7c"/>
+  <path d="M 242.39 132.70 A 94 94 0 0 1 226.33 204.86 L 201.97 187.35 A 64 64 0 0 0 212.91 138.22 Z" fill="#d08a2e" fill-opacity="0.85"/>
+  <path d="M 226.33 204.86 A 94 94 0 0 1 184.60 237.40 L 173.56 209.51 A 64 64 0 0 0 201.97 187.35 Z" fill="#8a5cc4" fill-opacity="0.85"/>
+  <path d="M 173.56 209.51 A 64 64 0 0 1 89.13 169.78 L 117.66 160.51 A 34 34 0 0 0 162.52 181.61 Z" fill="#3f9f7c"/>
+  <path d="M 184.60 237.40 A 94 94 0 0 1 92.76 224.56 L 111.03 200.76 A 64 64 0 0 0 173.56 209.51 Z" fill="#d08a2e" fill-opacity="0.85"/>
+  <path d="M 148.36 273.99 A 124 124 0 0 1 117.58 269.69 L 125.42 240.73 A 94 94 0 0 0 148.76 243.99 Z" fill="#d08a2e"/>
+  <path d="M 92.76 224.56 A 94 94 0 0 1 60.60 179.05 L 89.13 169.78 A 64 64 0 0 0 111.03 200.76 Z" fill="#8a5cc4" fill-opacity="0.85"/>
+  <path d="M 89.13 169.78 A 64 64 0 0 1 109.20 100.69 L 128.33 123.80 A 34 34 0 0 0 117.66 160.51 Z" fill="#d08a2e"/>
+  <path d="M 60.60 179.05 A 94 94 0 0 1 64.95 109.98 L 92.09 122.75 A 64 64 0 0 0 89.13 169.78 Z" fill="#8a5cc4" fill-opacity="0.85"/>
+  <path d="M 26.24 157.79 A 124 124 0 0 1 28.20 126.76 L 57.66 132.39 A 94 94 0 0 0 56.19 155.90 Z" fill="#8a5cc4"/>
+  <path d="M 64.95 109.98 A 94 94 0 0 1 90.08 77.57 L 109.20 100.69 A 64 64 0 0 0 92.09 122.75 Z" fill="#c25b5b" fill-opacity="0.85"/>
+  <path d="M 109.20 100.69 A 64 64 0 0 1 150.00 86.00 L 150.00 116.00 A 34 34 0 0 0 128.33 123.80 Z" fill="#8a5cc4"/>
+  <path d="M 90.08 77.57 A 94 94 0 0 1 150.00 56.00 L 150.00 86.00 A 64 64 0 0 0 109.20 100.69 Z" fill="#c25b5b" fill-opacity="0.85"/>
+  <path d="M 93.71 39.52 A 124 124 0 0 1 122.95 28.99 L 129.49 58.26 A 94 94 0 0 0 107.32 66.25 Z" fill="#c25b5b"/>
+  <circle cx="150" cy="150" r="34" fill="#8a93a6" fill-opacity="0.18"/>
+  <circle cx="150" cy="150" r="12" fill="#8a93a6" fill-opacity="0.4"/>
+  </g>
+  <rect x="320" y="74" width="246" height="12" rx="6" fill="#8a93a6" fill-opacity="0.22"/><rect x="320" y="74" width="208" height="12" rx="6" fill="#2f7fbf"/><rect x="294" y="75" width="10" height="10" rx="2" fill="#2f7fbf"/>
+  <rect x="320" y="134" width="246" height="12" rx="6" fill="#8a93a6" fill-opacity="0.22"/><rect x="320" y="134" width="150" height="12" rx="6" fill="#3f9f7c"/><rect x="294" y="135" width="10" height="10" rx="2" fill="#3f9f7c"/>
+  <rect x="320" y="194" width="246" height="12" rx="6" fill="#8a93a6" fill-opacity="0.22"/><rect x="320" y="194" width="96" height="12" rx="6" fill="#d08a2e"/><rect x="294" y="195" width="10" height="10" rx="2" fill="#d08a2e"/>
+</svg>

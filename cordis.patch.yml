@@ -1,0 +1,20 @@
+# dsh-duw bundle — profile patch layer.
+#
+# One loader row. The browser half is picked up through the package's
+# `dsh.client` declaration, exactly like the shipped ui-* packages.
+#
+# Overrides (replace this `config` wholesale; the plugin fills every omitted key):
+#   dataDir        directory holding the merged index; default "<DSH_HOME>/duw"
+#   cachePath      index file override; default "<dataDir>/tree.json.gz"
+#   defaultRoot    path the tab opens when nothing is remembered;
+#                  default: $HOME
+#   concurrency    parallel directory walks, 1–256; default 64
+#   importLegacy   import ~/.cache/duw/tree.json.gz once when this plugin has
+#                  no index of its own, so the first open needs no rescan;
+#                  default true
+#   maxDepth       deepest ring the page may request, 1–8; default 8
+#   reservedScanMs upper bound the Host reserves for one scan; default 300000
+- insert:
+    - id: duw
+      name: '@dyapple/dsh-duw'
+      config: {}

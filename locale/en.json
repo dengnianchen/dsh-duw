@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Disk usage",
+    "description": "Adds a Disk usage tab to the right sidebar: a sunburst of directory sizes, drill-down by clicking a slice, and a side list of subdirectories and files. The first scan is parallel; every later dive is an in-memory slice. The agent can query the same index with duw_scan, duw_list, and duw_status. The index lives in <DSH_HOME>/duw and can be imported from a legacy ~/.cache/duw cache without rescanning.",
+    "detail": "docs/DETAIL.md"
+  }
+}
