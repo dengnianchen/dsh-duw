@@ -21,13 +21,13 @@
 插件页 → **添加插件**，填入：
 
 ```
-github:dengnianchen/dsh-duw#v0.1.0-alpha.5
+github:dengnianchen/dsh-duw#v0.1.0-alpha.6
 ```
 
 或者让 Agent 装同一个规格：
 
 ```text
-plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-alpha.5
+plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-alpha.6
 ```
 
 要求：DSH `0.2.2-rc.3` 或兼容版本，Node ≥ 20。
@@ -44,6 +44,8 @@ plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-a
 ### 主面板与左侧栏入口
 
 点左侧栏的 **磁盘空间**（或从右侧栏标签页点"在主面板打开"）打开主面板，布局与原 duw 网页一致：左侧太阳图、右侧子目录/文件列表，顶部是 `duw` 标志、路径栏、统计与操作按钮。默认打开 `$HOME`，或**最近一次在主面板中访问的路径**（由宿主持久化在 `<DSH_HOME>/duw/ui-state.json`）。太阳图点扇区下钻、点圆心返回；列表与图表悬停互相高亮。
+
+左侧栏每个工作区的操作菜单（行尾 `…` 或右键）里还有 **查看空间占用**：直接打开主面板并定位到该工作区的目录。
 
 ### 列表规则
 
