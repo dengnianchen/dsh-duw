@@ -53,10 +53,25 @@ window.__ModuleLoader__.load({
       return whole > 0 ? (part / whole) * 100 : 0
     }
 
-    function colour(name) {
-      let hash = 0
-      for (let index = 0; index < name.length; index += 1) hash = (hash * 31 + name.charCodeAt(index)) >>> 0
-      return `hsl(${hash % 360} ${40 + ((hash >> 3) % 16)}% ${38 + ((hash >> 7) % 14)}%)`
+    /**
+     * Sector palette: one stable hue per sibling position, so a directory keeps
+     * the same colour in the chart and in the list, and deeper rings are
+     * visibly lighter than their parent.
+     * @param {number} index - position among the parent's children (size order).
+     * @param {number} depth - ring depth, 1-based.
+     * @returns {string} a CSS colour.
+     */
+    const HUES = [212, 158, 36, 268, 352, 190, 24, 232, 322, 148]
+    function sectorColour(index, depth) {
+      const hue = HUES[((index % HUES.length) + HUES.length) % HUES.length]
+      const lightness = Math.min(64, 40 + (Math.max(1, depth) - 1) * 8)
+      return `hsl(${hue} 46% ${lightness}%)`
+    }
+
+    /** Percent label that never claims 0.0% for a non-zero slice. */
+    function fmtPercent(value) {
+      if (!Number.isFinite(value) || value <= 0) return '0%'
+      return value < 0.1 ? '<0.1%' : `${value.toFixed(1)}%`
     }
 
     function joinPath(base, name) {
@@ -101,16 +116,16 @@ window.__ModuleLoader__.load({
         if (total <= 0) return
         const span = t1 - t0
         let cursor = t0
-        for (const child of children) {
+        children.forEach((child, index) => {
           const fraction = (child.size || 0) / total
           const c0 = cursor
           const c1 = cursor + span * fraction
           cursor = c1
           if (depth + 1 <= MAX_DEPTH && c1 - c0 > 0.0005) {
-            slices.push({ node: child, depth: depth + 1, t0: c0, t1: c1 })
+            slices.push({ node: child, depth: depth + 1, t0: c0, t1: c1, index, siblingCount: children.length })
           }
           walk(child, c0, c1, depth + 1)
-        }
+        })
       }
       walk(root, 0, 1, 0)
       return slices
@@ -175,6 +190,7 @@ window.__ModuleLoader__.load({
       const [path, setPath] = React.useState(null)
       const [node, setNode] = React.useState(null)
       const [files, setFiles] = React.useState(null)
+      const [filesError, setFilesError] = React.useState(null)
       const [phase, setPhase] = React.useState('boot')
       const [error, setError] = React.useState(null)
       const [scan, setScan] = React.useState(null)
@@ -192,7 +208,7 @@ window.__ModuleLoader__.load({
       const showToast = React.useCallback((message) => {
         setToast(message)
         if (toastRef.current) clearTimeout(toastRef.current)
-        toastRef.current = setTimeout(() => setToast(null), 1500)
+        toastRef.current = setTimeout(() => setToast(null), 2400)
       }, [])
 
       const stopPoll = React.useCallback(() => {
@@ -211,11 +227,10 @@ window.__ModuleLoader__.load({
           pathRef.current = target
           setNode(data.node)
           setFiles(null)
+          setFilesError(null)
           setPhase('app')
           rememberPath(target)
-          getJson(`/files?path=${encodeURIComponent(target)}`)
-            .then((payload) => setFiles(payload))
-            .catch(() => setFiles({ total: 0, files: [] }))
+          fetchFiles(target)
         } catch (failure) {
           if (failure.status === 404) {
             setPath(target)
@@ -228,6 +243,17 @@ window.__ModuleLoader__.load({
           setPhase('error')
         }
       }, [])
+
+      /** Load the direct file list; a failure is shown, never faked as empty. */
+      const fetchFiles = React.useCallback((target) => {
+        getJson(`/files?path=${encodeURIComponent(target)}`)
+          .then((payload) => { setFilesError(null); setFiles(payload) })
+          .catch((failure) => { setFilesError(failure.message ?? 'files failed'); setFiles({ total: 0, files: [] }) })
+      }, [])
+
+      const reloadFiles = React.useCallback(() => {
+        if (pathRef.current !== null) fetchFiles(pathRef.current)
+      }, [fetchFiles])
 
       const startPoll = React.useCallback(() => {
         stopPoll()
@@ -324,14 +350,14 @@ window.__ModuleLoader__.load({
       }, [load, startPoll, stopPoll])
 
       return {
-        path, node, files, phase, error, scan, toast, cache,
-        load, analyze, navigate, goUp, copyPath, showToast,
+        path, node, files, filesError, phase, error, scan, toast, cache,
+        load, analyze, navigate, goUp, copyPath, showToast, reloadFiles,
       }
     }
 
     // ── sunburst ────────────────────────────────────────────────────────────
 
-    function Sunburst({ node, t, onDive, onUp, onCopy }) {
+    function Sunburst({ node, t, onDive, onUp, hover, onHover }) {
       const wrapRef = React.useRef(null)
       const [tip, setTip] = React.useState(null)
       const slices = React.useMemo(() => (node ? collectSlices(node) : []), [node])
@@ -356,23 +382,25 @@ window.__ModuleLoader__.load({
         },
           slices.map((slice) => {
             const other = slice.node.name === '(other)'
-            const fill = other ? 'var(--dsw-alias-state-idle-primary)' : colour(slice.node.name)
-            const element = h('path', {
+            const fill = other ? 'var(--dsw-alias-state-idle-primary)' : sectorColour(slice.index, slice.depth)
+            const faded = hover !== null && hover !== slice.node.path
+            return h('path', {
               key: `${slice.node.path}#${slice.depth}`,
               d: arcPath(slice.depth * step, (slice.depth + 1) * step, slice.t0, slice.t1),
               fill,
+              'fill-opacity': faded ? 0.28 : 1,
               stroke: 'var(--dsw-alias-bg-base)',
               'stroke-width': 1,
               style: { cursor: other ? 'default' : 'pointer' },
               onMouseEnter: (event) => {
                 event.currentTarget.__slice = slice
                 placeTip(event)
+                if (!other) onHover(slice.node.path)
               },
               onMouseMove: placeTip,
-              onMouseLeave: () => setTip(null),
+              onMouseLeave: () => { setTip(null); onHover(null) },
               onClick: other ? undefined : () => onDive(slice.node.path),
             })
-            return element
           }),
           h('text', {
             x: CX, y: CY - 6, 'text-anchor': 'middle', 'font-size': 15,
@@ -382,16 +410,17 @@ window.__ModuleLoader__.load({
             x: CX, y: CY + 14, 'text-anchor': 'middle', 'font-size': 13,
             fill: 'var(--dsw-alias-label-secondary)',
           }, fmtSize(node.size)),
+          // The centre is a mouse shortcut for "up"; keyboard users have the ↑
+          // button, so the circle stays presentational.
           h('circle', {
             cx: CX, cy: CY, r: step * 0.92, fill: 'transparent',
             style: { cursor: 'pointer' },
             onClick: onUp,
-            'aria-label': t('up'),
           }),
         ),
         tip === null ? null : h('div', { className: 'duw-tip', style: { left: tip.left, top: tip.top } },
           h('b', null, tip.slice.node.name),
-          h('div', null, `${fmtSize(tip.slice.node.size)} · ${percent(tip.slice.node.size, node.size).toFixed(1)}%`),
+          h('div', null, `${fmtSize(tip.slice.node.size)} · ${fmtPercent(percent(tip.slice.node.size, node.size))}`),
           h('div', null, t('filesCount', { n: fmtCount(tip.slice.node.count) })),
         ),
       )
@@ -403,25 +432,28 @@ window.__ModuleLoader__.load({
     function directoryRows(node, t) {
       const all = node.children || []
       const ONE_GB = 1024 * 1024 * 1024
-      const real = all.filter((child) => child.name !== '(other)').slice().sort((a, b) => b.size - a.size)
+      const ordered = all.filter((child) => child.name !== '(other)').slice().sort((a, b) => b.size - a.size)
       const preOther = all.find((child) => child.name === '(other)')
+      // `index` is the child's position in size order: the chart and the list
+      // then give the same directory the same colour.
+      const numbered = ordered.map((child, index) => ({ ...child, index }))
       const rows = []
-      if (real.length <= 10) {
-        rows.push(...real)
+      if (numbered.length <= 10) {
+        rows.push(...numbered)
         if (preOther) {
           rows.push({ name: t('others'), size: preOther.size, count: node.overflow || 0, isOther: true })
         }
         return rows
       }
-      const big = real.filter((child) => child.size >= ONE_GB)
-      const small = real.filter((child) => child.size < ONE_GB)
+      const big = numbered.filter((child) => child.size >= ONE_GB)
+      const small = numbered.filter((child) => child.size < ONE_GB)
       const shown = [...big]
-      let index = 0
-      while (shown.length < 10 && index < small.length) {
-        shown.push(small[index])
-        index += 1
+      let cursor = 0
+      while (shown.length < 10 && cursor < small.length) {
+        shown.push(small[cursor])
+        cursor += 1
       }
-      const rest = small.slice(index)
+      const rest = small.slice(cursor)
       let otherSize = rest.reduce((sum, child) => sum + child.size, 0)
       let otherCount = rest.length
       if (preOther) {
@@ -433,31 +465,62 @@ window.__ModuleLoader__.load({
       return rows
     }
 
-    function ListRow({ swatch, name, title, size, ratio, meta, onClick, onCopy, t }) {
+    /**
+     * One list row. The row itself is not focusable; the name is a real button
+     * so keyboard and screen-reader users can dive in, and the copy control is
+     * reachable by Tab with a visible focus ring.
+     */
+    function ListRow({ swatch, name, title, ratio, meta, onOpen, onCopy, t, hovered, onHover }) {
+      const label = onOpen === undefined
+        ? name
+        : t('enterRow', { name, meta: metaText(meta) })
       return h('div', {
-        className: 'duw-row',
-        style: { cursor: onClick ? 'pointer' : 'default' },
-        onClick: onClick ?? undefined,
+        className: `duw-row${hovered ? ' hovered' : ''}`,
         title,
+        style: onOpen === undefined ? undefined : { cursor: 'pointer' },
+        onClick: onOpen === undefined ? undefined : () => onOpen(),
+        onMouseEnter: () => onHover?.(true),
+        onMouseLeave: () => onHover?.(false),
       },
         h('span', { className: 'duw-swatch', style: { background: swatch } }),
-        h('span', { className: 'duw-name' }, name),
-        h('div', { className: 'duw-track' }, h('i', { style: { width: `${Math.min(100, ratio)}%`, background: swatch } })),
+        onOpen === undefined
+          ? h('span', { className: 'duw-name' }, name)
+          : h('button', {
+            type: 'button',
+            className: 'duw-name duw-open',
+            onClick: (event) => { event.stopPropagation(); onOpen() },
+            'aria-label': label,
+          }, name),
+        h('div', { className: 'duw-track' }, h('i', {
+          style: {
+            width: `${Math.min(100, Math.max(0, ratio))}%`,
+            background: swatch,
+            minWidth: ratio > 0 ? 2 : 0,
+          },
+        })),
         h('span', { className: 'duw-meta' }, meta),
         onCopy === undefined ? null : h('button', {
           type: 'button',
           className: 'duw-copy',
           title: t('copyPath'),
           'aria-label': t('copyPath'),
-          onClick: (event) => {
-            event.stopPropagation()
-            onCopy()
-          },
+          onClick: (event) => { event.stopPropagation(); onCopy() },
         }, '⧉'),
       )
     }
 
-    function DirectoryList({ node, t, onDive, onCopy }) {
+    /** Plain text from a meta node, for the row's accessible name. */
+    function metaText(meta) {
+      if (meta === null || meta === undefined) return ''
+      if (typeof meta === 'string' || typeof meta === 'number') return String(meta)
+      if (Array.isArray(meta)) return meta.map(metaText).filter(Boolean).join(' ')
+      if (meta.props && meta.props.children !== undefined) {
+        return [].concat(meta.props.children).map(metaText).filter(Boolean).join(' ')
+      }
+      return ''
+    }
+
+    function DirectoryList({ node, t, onDive, onCopy, hover, onHover }) {
       const rows = React.useMemo(() => directoryRows(node, t), [node, t])
       const total = node.childCount !== undefined ? node.childCount : (node.children || []).length
       const denominator = node.size || 1
@@ -467,59 +530,72 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'duw-empty' }, t('noDirs'))
           : rows.map((row) => h(ListRow, {
             key: `${row.name}:${row.path ?? ''}`,
-            swatch: row.isOther ? 'var(--dsw-alias-state-idle-primary)' : colour(row.name),
+            swatch: row.isOther ? 'var(--dsw-alias-state-idle-primary)' : sectorColour(row.index ?? 0, 1),
             name: row.name,
             title: row.isOther ? t('othersHint') : (row.path ?? row.name),
-            size: row.size,
             ratio: (row.size / denominator) * 100,
             meta: h('span', null,
               h('span', null, fmtSize(row.size)),
               h('br'),
               row.isOther
-                ? `${percent(row.size, denominator).toFixed(1)}% · ${t('dirsCount', { n: fmtCount(row.count) })}`
-                : `${percent(row.size, denominator).toFixed(1)}%`),
-            onClick: row.isOther ? undefined : () => onDive(row.path),
+                ? `${fmtPercent(percent(row.size, denominator))} · ${t('dirsCount', { n: fmtCount(row.count) })}`
+                : fmtPercent(percent(row.size, denominator))),
+            onOpen: row.isOther ? undefined : () => onDive(row.path),
             onCopy: row.isOther ? undefined : () => onCopy(row.path),
+            hovered: hover !== null && row.path === hover,
+            onHover: row.isOther ? undefined : (inside) => onHover(inside ? row.path : null),
             t,
           })),
       )
     }
 
-    function FileList({ node, files, t, onCopy, path }) {
+    function FileList({ node, files, filesError, t, onCopy, path, onRetry }) {
       const denominator = node?.size || 1
+      const total = files === null ? '—' : fmtCount(files.total || 0)
+      let body
+      if (filesError !== null) {
+        body = h('div', { className: 'duw-empty' },
+          `${t('filesError')} `,
+          h('button', { type: 'button', className: 'duw-link', onClick: onRetry }, t('retry')))
+      } else if (files === null) {
+        body = h('div', { className: 'duw-empty' }, t('loading'))
+      } else if (files.files.length === 0) {
+        body = h('div', { className: 'duw-empty' }, t('noFiles'))
+      } else {
+        body = files.files.map((file) => h(ListRow, {
+          key: `${file.name}:${file.isOther ? 'other' : 'file'}`,
+          swatch: file.isOther ? 'var(--dsw-alias-label-secondary)' : 'var(--dsw-alias-state-idle-primary)',
+          name: file.isOther ? t('others') : file.name,
+          title: file.isOther ? t('othersFilesHint') : file.name,
+          ratio: (file.size / denominator) * 100,
+          meta: h('span', null,
+            h('span', null, fmtSize(file.size)),
+            h('br'),
+            file.isOther
+              ? `${fmtPercent(percent(file.size, denominator))} · ${t('filesCount', { n: fmtCount(file.count) })}`
+              : fmtPercent(percent(file.size, denominator))),
+          onOpen: undefined,
+          onCopy: file.isOther ? undefined : () => onCopy(joinPath(path, file.name)),
+          t,
+        }))
+      }
       return h('section', { className: 'duw-section' },
-        h('h3', null, `${t('filesLabel')} `, h('span', { className: 'duw-count' }, `(${fmtCount(files?.total || 0)})`)),
-        files === null
-          ? h('div', { className: 'duw-empty' }, t('loading'))
-          : files.files.length === 0
-            ? h('div', { className: 'duw-empty' }, t('noFiles'))
-            : files.files.map((file) => h(ListRow, {
-              key: file.name,
-              swatch: file.isOther ? 'var(--dsw-alias-label-secondary)' : 'var(--dsw-alias-state-idle-primary)',
-              name: file.name,
-              title: file.isOther ? t('othersFilesHint') : file.name,
-              size: file.size,
-              ratio: (file.size / denominator) * 100,
-              meta: h('span', null,
-                h('span', null, fmtSize(file.size)),
-                h('br'),
-                file.isOther
-                  ? `${percent(file.size, denominator).toFixed(1)}% · ${t('filesCount', { n: fmtCount(file.count) })}`
-                  : `${percent(file.size, denominator).toFixed(1)}%`),
-              onClick: undefined,
-              onCopy: file.isOther ? undefined : () => onCopy(joinPath(path, file.name)),
-              t,
-            })),
+        h('h3', null, `${t('filesLabel')} `, h('span', { className: 'duw-count' }, `(${total})`)),
+        body,
       )
     }
 
     // ── path bar ────────────────────────────────────────────────────────────
 
-    function PathBar({ path, t, onGo, onUp, onAnalyze, busy }) {
+    function PathBar({ path, t, onGo, onUp, onAnalyze, busy, compact }) {
       const [editing, setEditing] = React.useState(false)
       const [draft, setDraft] = React.useState('')
       const inputRef = React.useRef(null)
       const parts = (path ?? '').split('/').filter(Boolean)
+      // A narrow pane shows only the tail of the trail; the full path stays in
+      // the `title` and in the editor, so the current directory is never clipped.
+      const tail = compact && parts.length > 3 ? parts.slice(-3) : parts
+      const offset = parts.length - tail.length
       const up = parentPath(path)
 
       const beginEdit = () => {
@@ -574,9 +650,11 @@ window.__ModuleLoader__.load({
               onClick: () => { if (path === '/') beginEdit(); else void onGo('/') },
               title: path === '/' ? t('pathLabel') : t('root'),
             }, '/'),
-            parts.map((part, index) => {
-              const target = `/${parts.slice(0, index + 1).join('/')}`
-              const last = index === parts.length - 1
+            offset > 0 ? h('span', { className: 'duw-crumb-ellipsis', 'aria-hidden': true }, '…/') : null,
+            tail.map((part, index) => {
+              const absoluteIndex = offset + index
+              const target = `/${parts.slice(0, absoluteIndex + 1).join('/')}`
+              const last = index === tail.length - 1
               return h('button', {
                 key: target,
                 type: 'button',
@@ -634,6 +712,7 @@ window.__ModuleLoader__.load({
       const model = useDuwModel(t)
       const rootRef = React.useRef(null)
       const [compact, setCompact] = React.useState(false)
+      const [hover, setHover] = React.useState(null)
 
       React.useEffect(() => {
         const element = rootRef.current
@@ -666,15 +745,16 @@ window.__ModuleLoader__.load({
       },
         h('style', null, CSS),
         h(PathBar, {
-          path: model.path, t, busy,
+          path: model.path, t, busy, compact,
           onGo: (target) => { void model.navigate(target) },
           onUp: model.goUp,
           onAnalyze: (rebuild) => { void model.analyze(rebuild) },
         }),
         model.node === null ? null : h('div', { className: 'duw-stats' },
           h('b', null, fmtSize(model.node.size)),
-          ` · ${t('filesCount', { n: fmtCount(model.node.count) })}`,
-          model.cache?.nodes ? h('span', { className: 'duw-cache' }, ` · ${t('cachedNodes', { n: fmtCount(model.cache.nodes) })}`) : null,
+          ` · ${t('filesRecursive', { n: fmtCount(model.node.count) })}`,
+          h('span', { className: 'duw-cache' },
+            ` · ${t('filesDirect', { n: model.files === null ? '—' : fmtCount(model.files.total) })}`),
         ),
         model.phase === 'app' && model.node !== null
           ? h('div', { className: 'duw-body' },
@@ -683,18 +763,25 @@ window.__ModuleLoader__.load({
                 node: model.node, t,
                 onDive: (target) => { void model.load(target) },
                 onUp: model.goUp,
+                hover,
+                onHover: setHover,
               })),
             h('aside', { className: 'duw-side' },
               h(DirectoryList, {
-                node: model.node, t,
+                node: model.node, t, hover,
+                onHover: setHover,
                 onDive: (target) => { void model.load(target) },
                 onCopy: model.copyPath,
               }),
               h(FileList, {
-                node: model.node, files: model.files, t, path: model.path,
-                onCopy: model.copyPath,
+                node: model.node, files: model.files, filesError: model.filesError,
+                t, path: model.path, onCopy: model.copyPath, onRetry: model.reloadFiles,
               }),
-              h('div', { className: 'duw-foot' }, t('footHint')),
+              h('div', { className: 'duw-foot' },
+                h('div', null, t('footHint')),
+                model.cache?.nodes
+                  ? h('div', { className: 'duw-cache-line' }, t('cachedNodes', { n: fmtCount(model.cache.nodes) }))
+                  : null),
             ),
           )
           : h(MessagePane, {
@@ -702,13 +789,13 @@ window.__ModuleLoader__.load({
             onAnalyze: (rebuild) => { void model.analyze(rebuild) },
             onRetry: () => { void model.load(model.path ?? '/') },
           }),
-        model.toast === null ? null : h('div', { className: 'duw-toast' }, model.toast),
+        model.toast === null ? null : h('div', { className: 'duw-toast', role: 'status', 'aria-live': 'polite' }, model.toast),
       )
     }
 
-    /** The tab chip: the type's own name. */
+    /** The tab chip: glyph plus the type's own name. */
     function TabTitle({ t }) {
-      return h('span', { className: 'duw-tab-title' }, t('tabTitle'))
+      return h('span', { className: 'duw-tab-title' }, h(Glyph, { size: 14 }), t('tabTitle'))
     }
 
     /** Guide glyph: a sunburst, readable at 16px. */
@@ -730,12 +817,14 @@ window.__ModuleLoader__.load({
     // Theme tokens only; the sector palette is artwork and keeps its own hues.
 
     const CSS = `
-.duw-root{position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.45;outline:none}
+.duw-root{position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size-secondary, 13px);line-height:1.45}
+.duw-root:focus-visible{outline:1px solid var(--dsw-alias-brand-primary);outline-offset:-1px}
 .duw-bar{flex:none;display:flex;align-items:center;gap:4px;padding:5px 6px;border-bottom:.5px solid var(--dsw-alias-border-l1);min-width:0}
 .duw-crumbs{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:0;overflow:hidden;white-space:nowrap;cursor:text;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
 .duw-crumb{flex:0 0 auto;border:none;background:none;padding:2px 1px;border-radius:4px;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer;max-width:14em;overflow:hidden;text-overflow:ellipsis}
 .duw-crumb:hover{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
 .duw-crumb.cur{color:var(--dsw-alias-label-primary);cursor:text}
+.duw-crumb-ellipsis{flex:0 0 auto;padding:0 1px;color:var(--dsw-alias-label-secondary);opacity:.75}
 .duw-pathinput{flex:1 1 auto;min-width:0;padding:3px 6px;border-radius:5px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:11.5px ui-monospace,monospace}
 .duw-pathinput:focus{outline:none;border-color:var(--dsw-alias-brand-primary)}
 .duw-btn{flex:0 0 auto;width:24px;height:24px;display:flex;align-items:center;justify-content:center;border-radius:5px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);cursor:pointer;font-size:13px;line-height:1;padding:0}
@@ -754,17 +843,24 @@ window.__ModuleLoader__.load({
 .duw-section h3{margin:0 0 4px;font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--dsw-alias-label-secondary);font-weight:600}
 .duw-count{font-weight:400;text-transform:none;letter-spacing:0;opacity:.8;margin-left:4px}
 .duw-row{display:flex;align-items:center;gap:6px;padding:2px 3px;border-radius:4px;min-width:0}
-.duw-row:hover{background:var(--dsw-alias-bg-layer-2)}
+.duw-row:hover,.duw-row.hovered{background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2))}
 .duw-swatch{flex:0 0 auto;width:8px;height:8px;border-radius:2px}
 .duw-name{flex:0 1 38%;min-width:3em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,monospace;font-size:11px}
+.duw-open{border:none;background:none;color:inherit;font:11px ui-monospace,monospace;text-align:left;padding:0;cursor:pointer;border-radius:3px}
+.duw-open:focus-visible{outline:1px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 .duw-track{flex:1 1 30%;min-width:24px;height:6px;border-radius:3px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
 .duw-track i{display:block;height:100%;border-radius:3px}
 .duw-meta{flex:0 0 auto;width:82px;text-align:right;font-family:ui-monospace,monospace;font-size:10px;color:var(--dsw-alias-label-secondary);line-height:1.25}
-.duw-copy{flex:0 0 auto;border:none;background:none;color:var(--dsw-alias-label-secondary);cursor:pointer;padding:0 1px;font-size:11px;opacity:0}
-.duw-row:hover .duw-copy{opacity:1}
+.duw-copy{flex:0 0 auto;border:none;background:none;color:var(--dsw-alias-label-secondary);cursor:pointer;padding:3px 4px;min-width:20px;min-height:20px;font-size:11px;opacity:0;border-radius:3px}
+.duw-row:hover .duw-copy,.duw-copy:focus-visible{opacity:1}
+.duw-copy:focus-visible{outline:1px solid var(--dsw-alias-brand-primary)}
+@media (hover:none){.duw-copy{opacity:1}}
 .duw-copy:hover{color:var(--dsw-alias-label-primary)}
 .duw-empty{padding:2px 0;color:var(--dsw-alias-label-secondary);font-style:italic;font-size:11px}
 .duw-foot{padding:6px 10px;color:var(--dsw-alias-label-secondary);font-size:10.5px;opacity:.85}
+.duw-cache-line{opacity:.75;margin-top:2px}
+.duw-link{border:none;background:none;padding:0 2px;color:var(--dsw-alias-brand-primary);font:inherit;cursor:pointer;text-decoration:underline}
+.duw-link:hover{filter:brightness(1.1)}
 .duw-msg{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px 16px}
 .duw-msg h2{margin:0;font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary)}
 .duw-msg .duw-sub{color:var(--dsw-alias-label-secondary);font-size:11.5px;max-width:34em}
@@ -780,7 +876,7 @@ window.__ModuleLoader__.load({
 .duw-toast{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);max-width:86%;background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);padding:5px 10px;border-radius:6px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;z-index:9;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 .duw-tab-title{display:inline-flex;align-items:center;gap:4px;font-size:12px}
 .duw-compact .duw-body{flex-direction:column}
-.duw-compact .duw-chart-col{flex:0 0 auto;height:330px;padding:4px 8px}
+.duw-compact .duw-chart-col{flex:0 1 330px;height:min(330px,42vh);min-height:200px;padding:4px 8px}
 .duw-compact .duw-side{flex:1 1 auto;border-left:none;border-top:.5px solid var(--dsw-alias-border-l1)}
 @media (prefers-reduced-motion: reduce){.duw-spinner{animation-duration:2.4s}}
 `
@@ -789,7 +885,7 @@ window.__ModuleLoader__.load({
 
     const zh = {
       tabTitle: '磁盘空间',
-      cardDesc: '太阳图看目录占用，逐层下钻',
+      cardDesc: '看各目录占多少空间，逐层点进去',
       chartLabel: '{path} 的磁盘占用太阳图',
       analyze: '立即分析',
       rebuild: '重新扫描',
@@ -814,15 +910,19 @@ window.__ModuleLoader__.load({
       copyFailed: '复制失败',
       copyPath: '复制路径',
       notDir: '不是目录',
-      cachedNodes: '索引共 {n} 个目录',
+      cachedNodes: '索引规模：{n} 个目录（全局）',
+      filesRecursive: '递归 {n} 个文件',
+      filesDirect: '直属 {n} 个文件',
+      filesError: '文件列表读取失败',
+      enterRow: '{name}，{meta}，进入',
       filesCount: '{n} 个文件',
       dirsCount: '{n} 个目录',
-      footHint: '点扇区或行进入 · 点中心返回上一级',
+      footHint: '点扇区或行下钻 · 点圆心或 ↑ 返回 · Esc / Backspace 也可返回',
     }
 
     const en = {
       tabTitle: 'Disk usage',
-      cardDesc: 'Sunburst of directory sizes, drill down per level',
+      cardDesc: 'See how much space each directory takes, level by level',
       chartLabel: 'Disk usage sunburst of {path}',
       analyze: 'Analyze now',
       rebuild: 'Rescan',
@@ -847,10 +947,14 @@ window.__ModuleLoader__.load({
       copyFailed: 'Copy failed',
       copyPath: 'Copy path',
       notDir: 'Not a directory',
-      cachedNodes: 'index: {n} dirs',
+      cachedNodes: 'Index size: {n} dirs (global)',
+      filesRecursive: '{n} files (recursive)',
+      filesDirect: '{n} direct files',
+      filesError: 'Could not read the file list',
+      enterRow: '{name}, {meta}, open',
       filesCount: '{n} files',
       dirsCount: '{n} dirs',
-      footHint: 'Click a slice or row to dive in · click the center to go up',
+      footHint: 'Click a slice or row to dive in · click the center or ↑ to go up · Esc / Backspace also goes up',
     }
 
     return {

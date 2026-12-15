@@ -128,8 +128,14 @@ export function apply(ctx, rawConfig) {
       const target = query.get('path') ?? engine.currentRoot ?? ''
       const depth = Number(query.get('depth') ?? '6')
       void engine.subtree(target, depth).then((node) => {
-        if (node === null) sendJson(res, 404, { ok: false, error: `not scanned: ${target}` })
-        else sendJson(res, 200, { ok: true, node })
+        if (node === null) {
+          sendJson(res, 404, { ok: false, error: `not scanned: ${target}` })
+          return
+        }
+        // The page's focused directory becomes the status root, so duw_status
+        // reports what is on screen even after a Host restart.
+        engine.setCurrentRoot(target)
+        sendJson(res, 200, { ok: true, node })
       }).catch((error) => sendJson(res, 500, { ok: false, error: error?.message ?? String(error) }))
       return
     }

@@ -48,9 +48,9 @@ plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-a
 
 | 工具 | 参数 | 返回 |
 |---|---|---|
-| `duw_scan` | `path`（必填）、`rebuild`、`waitSeconds`（0–120，默认 30） | 扫描状态、目录/文件数、总量、最大的 8 个子目录；`done: false` 表示仍在扫描 |
-| `duw_list` | `path`（必填）、`limit`（1–200，默认 20） | 已索引时给出子目录递归大小与占比，加上直属文件列表；未索引时 `indexed: false` 并提示先扫描 |
-| `duw_status` | 无 | 扫描状态与进度、当前根、总量、缓存节点数 |
+| `duw_scan` | `path`（必填）、`rebuild`、`waitSeconds`（0–120，默认 30） | `status`/`done`/`cached`、`sizeText`、`fileCount`（递归文件数）、`dirCount`（下层目录数）、`top`（最大 8 个子目录）；`done: false` 表示仍在扫描 |
+| `duw_list` | `path`（必填）、`limit`（1–200，默认 20） | 已索引时给出 `dirs`（子目录递归大小与占比）、`dirCount`（直属子目录数）、`fileCount`（递归文件数）、`directFiles`；未索引时 `indexed: false` 并提示先扫描 |
+| `duw_status` | 无 | `status`/`root`、`sizeText`、`fileCount`、`dirCount`、`cache`（节点数/路径/载入时间）、`currentRoot` |
 
 典型用法：`duw_scan /data` → `duw_list /data` 看哪个子目录最大 → 继续 `duw_list` 下钻。
 
@@ -66,7 +66,6 @@ plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-a
 | `concurrency` | `64` | 并行遍历的目录数，1–256 |
 | `importLegacy` | `true` | 自己没有索引时，从 `~/.cache/duw/tree.json.gz` 导入一次 |
 | `maxDepth` | `8` | 页面能请求的最深环数，1–8 |
-| `reservedScanMs` | `300000` | 宿主为一次扫描预留的上界 |
 
 ```yaml
 - id: duw
