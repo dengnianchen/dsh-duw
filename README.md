@@ -21,13 +21,13 @@
 插件页 → **添加插件**，填入：
 
 ```
-github:dengnianchen/dsh-duw#v0.1.0-alpha.4
+github:dengnianchen/dsh-duw#v0.1.0-alpha.5
 ```
 
 或者让 Agent 装同一个规格：
 
 ```text
-plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-alpha.4
+plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-alpha.5
 ```
 
 要求：DSH `0.2.2-rc.3` 或兼容版本，Node ≥ 20。
@@ -39,7 +39,7 @@ plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-a
 1. 打开任意会话，展开右侧栏，切到 **开始**，点 **磁盘空间**；
 2. 标签页默认打开**当前会话的工作区根目录**，并**自动重扫**该目录（进度显示在面板里）；
 3. 只列子目录与文件，不显示太阳图；点行下钻，点面包屑跳转，**↑** 返回上一级，**↻** 重新扫描；
-4. 顶部 **⧉ 在主面板打开** 按钮切到主面板。
+4. 顶部 **在主面板打开** 按钮打开主面板并跳到侧栏当前显示的目录（图标沿用「在应用中打开」的样式）。
 
 ### 主面板与左侧栏入口
 
