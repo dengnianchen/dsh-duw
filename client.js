@@ -1156,6 +1156,7 @@ window.__ModuleLoader__.load({
       noWorkspace: '无法解析当前会话的工作区目录',
       scanBusy: '扫描队列繁忙，请稍后再试',
       openInMain: '在主面板打开',
+      workspaceMenuLabel: '查看空间占用',
       homeTitle: '回到默认目录',
       cachedNodes: '索引规模：{n} 个目录（全局）',
       filesRecursive: '递归 {n} 个文件',
@@ -1194,6 +1195,7 @@ window.__ModuleLoader__.load({
       noWorkspace: "Could not resolve this session's workspace directory",
       scanBusy: 'A scan is already running; try again shortly',
       openInMain: 'Open in main panel',
+      workspaceMenuLabel: 'View disk usage',
       homeTitle: 'Go to default directory',
       cachedNodes: 'Index size: {n} dirs (global)',
       filesRecursive: '{n} files (recursive)',
@@ -1206,7 +1208,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'sidebarRightTabs'],
+      inject: ['slots', 'locale', 'sidebarRightTabs', 'contextMenus'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'duw: dictionaries')
         const t = ctx.locale.bind(NS)
@@ -1273,6 +1275,29 @@ window.__ModuleLoader__.load({
           key: PANEL_ID,
           locale: NS,
         }, () => h(MainPanel, { t }))), 'duw: main panel')
+
+        // Workspace menu (the row's "..." menu and right-click): jump to the
+        // main panel focused on that workspace's directory.
+        ctx.effect(() => ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
+          name: 'contextMenu.icon',
+          key: 'duw.workspace-disk',
+        }, () => h(Glyph, { size: 16 }))), 'duw: workspace menu icon')
+
+        ctx.effect(() => ctx.contextMenus.register({
+          id: 'duw.workspace-disk',
+          target: 'workspace',
+          order: 150,
+          resolve: (target) => {
+            const path = typeof target?.path === 'string' ? target.path : ''
+            if (path === '') return []
+            return [{
+              id: 'view',
+              label: t('workspaceMenuLabel'),
+              icon: { key: 'duw.workspace-disk' },
+              run: () => openMain(path),
+            }]
+          },
+        }), 'duw: workspace menu action')
       },
     }
   },
