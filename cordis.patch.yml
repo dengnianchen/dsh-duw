@@ -13,6 +13,7 @@
 #                  no index of its own, so the first open needs no rescan;
 #                  default true
 #   maxDepth       deepest ring the page may request, 1–8; default 8
+#   maxListRows    row cap per list section in the page, 50–20000; default 5000
 - insert:
     - id: duw
       name: '@dyapple/dsh-duw'

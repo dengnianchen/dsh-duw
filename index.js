@@ -14,6 +14,7 @@
  * The browser half is `client.js`; the bundle patch inserts one loader row.
  */
 import fs from 'node:fs'
+import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { createEngine, fmtBytes, resolveConfig } from './lib/engine.mjs'
 
@@ -42,6 +43,61 @@ export function apply(ctx, rawConfig) {
   // Load the merged cache as soon as the row activates: the tab opens on the
   // last index instead of an empty state.
   void engine.ensureLoaded()
+
+  // ── Main-panel UI state (remembered path) ─────────────────────────────────
+
+  const uiStatePath = path.join(config.dataDir, 'ui-state.json')
+  let uiState = null
+  let uiStateLoading = null
+
+  /** Read the small UI state file once; a corrupt or missing file is `{}`. */
+  function loadUiState() {
+    if (uiState !== null) return Promise.resolve(uiState)
+    if (uiStateLoading === null) {
+      uiStateLoading = fsp.readFile(uiStatePath, 'utf8')
+        .then((text) => {
+          const parsed = JSON.parse(text)
+          uiState = parsed !== null && typeof parsed === 'object' ? parsed : {}
+          return uiState
+        })
+        .catch(() => {
+          uiState = {}
+          return uiState
+        })
+    }
+    return uiStateLoading
+  }
+
+  /** Persist the UI state; failure is logged, never fatal. */
+  async function saveUiState() {
+    try {
+      await fsp.mkdir(config.dataDir, { recursive: true })
+      const tmp = `${uiStatePath}.tmp`
+      await fsp.writeFile(tmp, JSON.stringify(uiState ?? {}))
+      await fsp.rename(tmp, uiStatePath)
+    } catch (error) {
+      log(`could not save ui state: ${error?.message ?? error}`)
+    }
+  }
+
+  /** Resolve one session's working directory (the workspace root). */
+  function workspacePathOf(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId === '') return null
+    const sessions = ctx.get('sessions')
+    const session = sessions?.get?.(sessionId)
+    if (session === undefined || session === null) return null
+    const workingDirectory = ctx.get('workingDirectory')
+    if (workingDirectory !== undefined) {
+      try {
+        const directory = workingDirectory.get(session)
+        if (typeof directory === 'string' && directory !== '') return directory
+      } catch {
+        // Fall back to the session header below.
+      }
+    }
+    const cwd = session.header?.cwd
+    return typeof cwd === 'string' && cwd !== '' ? cwd : null
+  }
 
   // ── HTTP routes ───────────────────────────────────────────────────────────
 
@@ -101,7 +157,7 @@ export function apply(ctx, rawConfig) {
       sendJson(res, 200, {
         ok: true,
         plugin: 'dsh-duw',
-        routes: ['status', 'root', 'suggest', 'describe', 'subtree', 'files', 'scan'],
+        routes: ['status', 'root', 'suggest', 'describe', 'subtree', 'files', 'listing', 'scan', 'workspace', 'ui-state'],
       })
       return
     }
@@ -147,6 +203,41 @@ export function apply(ctx, rawConfig) {
       return
     }
 
+    if (action === 'listing' && (req.method === 'GET' || req.method === 'HEAD')) {
+      const target = query.get('path') ?? engine.currentRoot ?? ''
+      const maxRows = Number(query.get('maxRows') ?? '')
+      void engine.listing(target, { ...(Number.isFinite(maxRows) ? { maxRows } : {}) })
+        .then((result) => sendJson(res, 200, { ok: true, ...result }))
+        .catch((error) => sendJson(res, 500, { ok: false, error: error?.message ?? String(error) }))
+      return
+    }
+
+    if (action === 'workspace' && (req.method === 'GET' || req.method === 'HEAD')) {
+      const workspace = workspacePathOf(query.get('sessionId') ?? '')
+      sendJson(res, 200, { ok: true, path: workspace, home: config.defaultRoot })
+      return
+    }
+
+    if (action === 'ui-state' && (req.method === 'GET' || req.method === 'HEAD')) {
+      void loadUiState().then((state) => {
+        const candidate = typeof state.mainPath === 'string' && state.mainPath !== '' ? state.mainPath : null
+        sendJson(res, 200, { ok: true, mainPath: candidate, home: config.defaultRoot })
+      })
+      return
+    }
+
+    if (action === 'ui-state' && req.method === 'POST') {
+      void readJson(req).then(async (body) => {
+        const state = await loadUiState()
+        if (typeof body.mainPath === 'string' && body.mainPath !== '') {
+          state.mainPath = path.resolve(body.mainPath)
+          await saveUiState()
+        }
+        sendJson(res, 200, { ok: true, mainPath: state.mainPath ?? null })
+      }).catch((error) => sendJson(res, 400, { ok: false, error: error?.message ?? String(error) }))
+      return
+    }
+
     if (action === 'scan' && req.method === 'POST') {
       void readJson(req).then((body) => {
         const target = typeof body.path === 'string' ? body.path : ''
@@ -169,7 +260,7 @@ export function apply(ctx, rawConfig) {
 
   /** Config facts that are safe to show in the page. */
   function publicConfig() {
-    return { cachePath: config.cachePath, defaultRoot: config.defaultRoot, concurrency: config.concurrency }
+    return { cachePath: config.cachePath, defaultRoot: config.defaultRoot, concurrency: config.concurrency, maxListRows: config.maxListRows }
   }
 
   ctx.effect(() => ctx.webServer.register({

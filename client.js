@@ -1,13 +1,18 @@
 /**
  * Browser half of dsh-duw.
  *
- * One tab type in the right sidebar: a sunburst of the indexed directory tree
- * plus the subdirectory / file breakdown for the focused directory. This is a
- * port of `duw.py`'s page to a React component — the arc geometry, the
- * breadcrumb rules, the `(other)` aggregation, and the "drill-down is a slice
- * of the in-memory tree" model are kept as-is.
+ * Two surfaces share one listing renderer:
  *
- * Reads go to the Host half's `/dsh-duw/*` routes (same origin, cookie auth).
+ *   - the right-sidebar tab (`SidebarPanel`): no chart. It opens on the
+ *     current session's workspace root, rescans that directory automatically
+ *     and shows the full subdirectory/file lists; a button opens the main
+ *     panel;
+ *   - the main panel (`MainPanel`) with the left-sidebar entry: the original
+ *     duw layout — sunburst on the left, lists on the right — opening on
+ *     `$HOME` or the last path visited in the main panel.
+ *
+ * Both list every direct child and every direct file (no `(others)` folding);
+ * long lists scroll. Reads go to the Host half's `/dsh-duw/*` routes.
  */
 window.__ModuleLoader__.load({
   id: '@dyapple/dsh-duw',
@@ -20,6 +25,8 @@ window.__ModuleLoader__.load({
     /** Tab type id; also the key the pane slots dispatch on. */
     const TYPE_ID = 'duw'
     const KIND = 'duw'
+    /** Main-panel id: sidebar entry, main slot key and layout panel id. */
+    const PANEL_ID = 'duw'
     /** Host route prefix registered by index.js. */
     const ROUTE = '/dsh-duw'
     /** Sunburst geometry, unchanged from the Python page. */
@@ -28,7 +35,6 @@ window.__ModuleLoader__.load({
     const CX = 400
     const CY = 400
     const RMAX = 380
-    const SIDE_MIN = 760
 
     // ── formatting ──────────────────────────────────────────────────────────
 
@@ -53,25 +59,16 @@ window.__ModuleLoader__.load({
       return whole > 0 ? (part / whole) * 100 : 0
     }
 
-    /**
-     * Sector palette: one stable hue per sibling position, so a directory keeps
-     * the same colour in the chart and in the list, and deeper rings are
-     * visibly lighter than their parent.
-     * @param {number} index - position among the parent's children (size order).
-     * @param {number} depth - ring depth, 1-based.
-     * @returns {string} a CSS colour.
-     */
-    const HUES = [212, 158, 36, 268, 352, 190, 24, 232, 322, 148]
-    function sectorColour(index, depth) {
-      const hue = HUES[((index % HUES.length) + HUES.length) % HUES.length]
-      const lightness = Math.min(64, 40 + (Math.max(1, depth) - 1) * 8)
-      return `hsl(${hue} 46% ${lightness}%)`
-    }
-
     /** Percent label that never claims 0.0% for a non-zero slice. */
     function fmtPercent(value) {
       if (!Number.isFinite(value) || value <= 0) return '0%'
       return value < 0.1 ? '<0.1%' : `${value.toFixed(1)}%`
+    }
+
+    function baseName(target) {
+      const trimmed = String(target ?? '').replace(/\/+$/, '')
+      const index = trimmed.lastIndexOf('/')
+      return index < 0 ? trimmed || '/' : trimmed.slice(index + 1) || '/'
     }
 
     function joinPath(base, name) {
@@ -85,6 +82,21 @@ window.__ModuleLoader__.load({
       const index = trimmed.lastIndexOf('/')
       if (index < 0) return null
       return index === 0 ? '/' : trimmed.slice(0, index)
+    }
+
+    /**
+     * Sector palette: one stable hue per sibling position, so a directory keeps
+     * the same colour in the chart and in the list, and deeper rings are
+     * visibly lighter than their parent.
+     * @param {number} index - position among the parent's children (size order).
+     * @param {number} depth - ring depth, 1-based.
+     * @returns {string} a CSS colour.
+     */
+    const HUES = [212, 158, 36, 268, 352, 190, 24, 232, 322, 148]
+    function sectorColour(index, depth) {
+      const hue = HUES[((index % HUES.length) + HUES.length) % HUES.length]
+      const lightness = Math.min(64, 40 + (Math.max(1, depth) - 1) * 8)
+      return `hsl(${hue} 46% ${lightness}%)`
     }
 
     /** SVG arc path for one sector, unchanged from duw's `arcPath`. */
@@ -161,49 +173,50 @@ window.__ModuleLoader__.load({
       return body ?? {}
     }
 
-    const LAST_PATH_KEY = 'dsh-duw:last-path'
-
-    function readLastPath() {
-      try {
-        return window.localStorage.getItem(LAST_PATH_KEY)
-      } catch {
-        return null
-      }
-    }
-
-    function rememberPath(target) {
-      try {
-        window.localStorage.setItem(LAST_PATH_KEY, target)
-      } catch {
-        // A privacy mode that refuses storage must not break navigation.
-      }
+    function sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms))
     }
 
     // ── state ───────────────────────────────────────────────────────────────
 
     /**
-     * All page state: the focused path, its subtree payload and file list, the
-     * scan phase, and the polling loop that follows a background scan.
+     * All page state for one surface.
+     *
+     * `mode === 'main'` loads on mount from the remembered main path (or home)
+     * and remembers every visited path on the Host. `mode === 'sidebar'` does
+     * not load by itself: the panel's visibility effect calls `openWorkspace`,
+     * which resolves the session's workspace root, force-rescans it and then
+     * lists it.
      * @param {object} t - bound locale translator.
+     * @param {'main'|'sidebar'} mode - which surface is using the model.
      */
-    function useDuwModel(t) {
+    function useDuwModel(t, mode) {
       const [path, setPath] = React.useState(null)
       const [node, setNode] = React.useState(null)
-      const [files, setFiles] = React.useState(null)
-      const [filesError, setFilesError] = React.useState(null)
+      const [listing, setListing] = React.useState(null)
       const [phase, setPhase] = React.useState('boot')
       const [error, setError] = React.useState(null)
       const [scan, setScan] = React.useState(null)
       const [toast, setToast] = React.useState(null)
       const [cache, setCache] = React.useState(null)
+      const [home, setHome] = React.useState('/')
+      const [hover, setHover] = React.useState(null)
 
+      const aliveRef = React.useRef(true)
       const pathRef = React.useRef(null)
-      const pollRef = React.useRef(null)
       const toastRef = React.useRef(null)
       const phaseRef = React.useRef('boot')
 
       pathRef.current = path
       phaseRef.current = phase
+
+      React.useEffect(() => {
+        aliveRef.current = true
+        return () => {
+          aliveRef.current = false
+          if (toastRef.current) clearTimeout(toastRef.current)
+        }
+      }, [])
 
       const showToast = React.useCallback((message) => {
         setToast(message)
@@ -211,93 +224,170 @@ window.__ModuleLoader__.load({
         toastRef.current = setTimeout(() => setToast(null), 2400)
       }, [])
 
-      const stopPoll = React.useCallback(() => {
-        if (pollRef.current) {
-          clearInterval(pollRef.current)
-          pollRef.current = null
-        }
-      }, [])
+      /** Remember the focused directory as the main panel's last path. */
+      const persistMainPath = React.useCallback((target) => {
+        if (mode !== 'main') return
+        void postJson('/ui-state', { mainPath: target }).catch(() => {})
+      }, [mode])
 
+      /** Load one directory: its subtree (main only) and its full listing. */
       const load = React.useCallback(async (target) => {
+        if (!aliveRef.current) return
         setPhase('loading')
         setError(null)
+        const encoded = encodeURIComponent(target)
         try {
-          const data = await getJson(`/subtree?path=${encodeURIComponent(target)}&depth=${FETCH_DEPTH}`)
+          const subtreePromise = mode === 'main'
+            ? getJson(`/subtree?path=${encoded}&depth=${FETCH_DEPTH}`).catch((failure) =>
+              failure.status === 404 ? { ok: false, missing: true } : Promise.reject(failure))
+            : Promise.resolve(null)
+          const [listingData, subtreeData] = await Promise.all([
+            getJson(`/listing?path=${encoded}`),
+            subtreePromise,
+          ])
+          if (!aliveRef.current) return
           setPath(target)
           pathRef.current = target
-          setNode(data.node)
-          setFiles(null)
-          setFilesError(null)
+          persistMainPath(target)
+          if (!listingData.indexed) {
+            setNode(null)
+            setListing(null)
+            setPhase('notscanned')
+            return
+          }
+          if (mode === 'main') {
+            if (!subtreeData?.node) {
+              setNode(null)
+              setListing(null)
+              setPhase('notscanned')
+              return
+            }
+            setNode(subtreeData.node)
+          } else {
+            setNode({
+              path: listingData.path,
+              name: baseName(listingData.path),
+              size: listingData.size,
+              count: listingData.fileCount,
+              childCount: listingData.dirCount,
+              children: [],
+            })
+          }
+          setListing(listingData)
           setPhase('app')
-          rememberPath(target)
-          fetchFiles(target)
         } catch (failure) {
+          if (!aliveRef.current) return
           if (failure.status === 404) {
             setPath(target)
             pathRef.current = target
+            persistMainPath(target)
             setNode(null)
+            setListing(null)
             setPhase('notscanned')
             return
           }
           setError(failure.message)
           setPhase('error')
         }
-      }, [])
+      }, [mode, persistMainPath])
 
-      /** Load the direct file list; a failure is shown, never faked as empty. */
-      const fetchFiles = React.useCallback((target) => {
-        getJson(`/files?path=${encodeURIComponent(target)}`)
-          .then((payload) => { setFilesError(null); setFiles(payload) })
-          .catch((failure) => { setFilesError(failure.message ?? 'files failed'); setFiles({ total: 0, files: [] }) })
-      }, [])
-
-      const reloadFiles = React.useCallback(() => {
-        if (pathRef.current !== null) fetchFiles(pathRef.current)
-      }, [fetchFiles])
-
-      const startPoll = React.useCallback(() => {
-        stopPoll()
-        const tick = async () => {
+      /** Poll the Host until its scan stops, updating the progress counters. */
+      const waitForScan = React.useCallback(async () => {
+        for (let index = 0; index < 2400; index += 1) {
+          if (!aliveRef.current) return null
           try {
             const payload = await getJson('/status')
+            if (!aliveRef.current) return null
             setScan(payload.state)
             setCache(payload.cache ?? null)
-            if (payload.state.status === 'scanning') return
-            stopPoll()
-            if (payload.state.status === 'error') {
-              setError(payload.state.message || 'scan failed')
-              setPhase('error')
-              return
-            }
-            await load(pathRef.current ?? payload.state.root)
+            if (payload.state.status !== 'scanning') return payload.state
           } catch {
-            // Transient read failures keep the poll alive.
+            // Transient read failures keep polling.
           }
+          await sleep(500)
         }
-        pollRef.current = setInterval(tick, 700)
-        void tick()
-      }, [load, stopPoll])
+        return null
+      }, [])
 
-      const analyze = React.useCallback(async (rebuild) => {
-        const target = pathRef.current
-        if (!target) return
+      /**
+       * Force a rescan of `target` and wait for it to settle. One scan runs on
+       * the Host at a time, so a busy answer waits for the other scan and
+       * retries our request a few times.
+       */
+      const runScan = React.useCallback(async (target, rebuild) => {
+        if (!aliveRef.current) return false
+        if (target === null || target === undefined || target === '') return false
         setError(null)
-        setScan({ status: 'scanning', root: target, dirs: 0, elapsed: 0 })
         setPhase('scanning')
-        try {
-          await postJson('/scan', { path: target, rebuild: rebuild === true })
-        } catch (failure) {
-          // The Host may reject a second scan; the poll shows the live state.
-          showToast(failure.message)
+        setScan({ status: 'scanning', root: target, dirs: 0, elapsed: 0 })
+        let started = false
+        for (let attempt = 0; attempt < 4 && !started; attempt += 1) {
+          let answer
+          try {
+            answer = await postJson('/scan', { path: target, rebuild: rebuild === true })
+          } catch (failure) {
+            if (!aliveRef.current) return false
+            setError(failure.message)
+            setPhase('error')
+            return false
+          }
+          if (!aliveRef.current) return false
+          setScan(answer.state ?? null)
+          if (answer.started === true) {
+            started = true
+            break
+          }
+          // Another scan was running: wait for it, then ask again.
+          await waitForScan()
         }
-        startPoll()
-      }, [showToast, startPoll])
+        if (!started) {
+          if (!aliveRef.current) return false
+          setError(t('scanBusy'))
+          setPhase('error')
+          return false
+        }
+        const finalState = await waitForScan()
+        if (!aliveRef.current) return false
+        if (finalState !== null && finalState.status === 'error') {
+          setError(finalState.message || t('errorTitle'))
+          setPhase('error')
+          return false
+        }
+        return true
+      }, [t, waitForScan])
 
+      /** Resolve workspace root for a session and open the sidebar on it. */
+      const openWorkspace = React.useCallback(async (sessionId) => {
+        if (!aliveRef.current) return
+        setError(null)
+        let workspace = null
+        try {
+          const payload = await getJson(`/workspace?sessionId=${encodeURIComponent(sessionId ?? '')}`)
+          workspace = payload.path ?? null
+          if (payload.home) setHome(payload.home)
+        } catch (failure) {
+          setError(failure.message)
+          setPhase('error')
+          return
+        }
+        if (!aliveRef.current) return
+        if (!workspace) {
+          setError(t('noWorkspace'))
+          setPhase('error')
+          return
+        }
+        setPath(workspace)
+        pathRef.current = workspace
+        if (await runScan(workspace, true)) await load(workspace)
+      }, [load, mode, t])
+
+      /** Navigate to a typed path, after checking that it is a directory. */
       const navigate = React.useCallback(async (raw) => {
         const candidate = String(raw ?? '').trim()
         if (candidate === '') return
         try {
           const info = await getJson(`/describe?path=${encodeURIComponent(candidate)}`)
+          if (!aliveRef.current) return
           if (!info.isDirectory) {
             showToast(`${t('notDir')}: ${info.path}`)
             return
@@ -314,44 +404,53 @@ window.__ModuleLoader__.load({
         if (parent && parent !== pathRef.current) void load(parent)
       }, [load])
 
+      /** Analyze or rescan the focused directory, then show the result. */
+      const analyze = React.useCallback(async (rebuild) => {
+        const target = pathRef.current
+        if (target === null) return
+        if (await runScan(target, rebuild === true)) await load(target)
+      }, [load, runScan])
+
       const copyPath = React.useCallback((target) => {
         const write = navigator.clipboard?.writeText?.(target)
         if (write === undefined) return
         write.then(() => showToast(`${t('copied')}: ${target}`)).catch(() => showToast(t('copyFailed')))
       }, [showToast, t])
 
+      // Main panel: load remembered path (or home) on mount.
       React.useEffect(() => {
-        let alive = true
+        if (mode !== 'main') return undefined
+        let active = true
         void (async () => {
           try {
-            const [suggestion, status] = await Promise.all([getJson('/suggest'), getJson('/status')])
-            if (!alive) return
-            setCache(status.cache ?? null)
-            setScan(status.state)
-            if (status.state.status === 'scanning') {
-              setPhase('scanning')
-              startPoll()
-              return
+            const state = await getJson('/ui-state')
+            if (!active || !aliveRef.current) return
+            const fallback = state.home || '/'
+            if (state.home) setHome(state.home)
+            let target = state.mainPath || fallback
+            if (state.mainPath) {
+              try {
+                const info = await getJson(`/describe?path=${encodeURIComponent(state.mainPath)}`)
+                if (!active) return
+                if (!info.isDirectory) target = fallback
+              } catch {
+                target = fallback
+              }
             }
-            const remembered = readLastPath()
-            const start = remembered || suggestion.path
-            await load(start)
+            await load(target)
           } catch (failure) {
-            if (!alive) return
+            if (!active || !aliveRef.current) return
             setError(failure.message)
             setPhase('error')
           }
         })()
-        return () => {
-          alive = false
-          stopPoll()
-          if (toastRef.current) clearTimeout(toastRef.current)
-        }
-      }, [load, startPoll, stopPoll])
+        return () => { active = false }
+      }, [load, mode])
 
       return {
-        path, node, files, filesError, phase, error, scan, toast, cache,
-        load, analyze, navigate, goUp, copyPath, showToast, reloadFiles,
+        path, node, listing, phase, error, scan, toast, cache, home, hover,
+        setHover, load, analyze, navigate, goUp, copyPath, showToast,
+        openWorkspace, runScan,
       }
     }
 
@@ -428,47 +527,10 @@ window.__ModuleLoader__.load({
 
     // ── lists ───────────────────────────────────────────────────────────────
 
-    /** Subdirectory rows, applying duw's `(others)` folding rules. */
-    function directoryRows(node, t) {
-      const all = node.children || []
-      const ONE_GB = 1024 * 1024 * 1024
-      const ordered = all.filter((child) => child.name !== '(other)').slice().sort((a, b) => b.size - a.size)
-      const preOther = all.find((child) => child.name === '(other)')
-      // `index` is the child's position in size order: the chart and the list
-      // then give the same directory the same colour.
-      const numbered = ordered.map((child, index) => ({ ...child, index }))
-      const rows = []
-      if (numbered.length <= 10) {
-        rows.push(...numbered)
-        if (preOther) {
-          rows.push({ name: t('others'), size: preOther.size, count: node.overflow || 0, isOther: true })
-        }
-        return rows
-      }
-      const big = numbered.filter((child) => child.size >= ONE_GB)
-      const small = numbered.filter((child) => child.size < ONE_GB)
-      const shown = [...big]
-      let cursor = 0
-      while (shown.length < 10 && cursor < small.length) {
-        shown.push(small[cursor])
-        cursor += 1
-      }
-      const rest = small.slice(cursor)
-      let otherSize = rest.reduce((sum, child) => sum + child.size, 0)
-      let otherCount = rest.length
-      if (preOther) {
-        otherSize += preOther.size
-        otherCount += node.overflow || 0
-      }
-      rows.push(...shown)
-      if (otherCount > 0) rows.push({ name: t('others'), size: otherSize, count: otherCount, isOther: true })
-      return rows
-    }
-
     /**
      * One list row. The row itself is not focusable; the name is a real button
-     * so keyboard and screen-reader users can dive in, and the copy control is
-     * reachable by Tab with a visible focus ring.
+     * so keyboard and screen-reader users can open a directory, and the copy
+     * control is reachable by Tab with a visible focus ring.
      */
     function ListRow({ swatch, name, title, ratio, meta, onOpen, onCopy, t, hovered, onHover }) {
       const label = onOpen === undefined
@@ -520,74 +582,75 @@ window.__ModuleLoader__.load({
       return ''
     }
 
-    function DirectoryList({ node, t, onDive, onCopy, hover, onHover }) {
-      const rows = React.useMemo(() => directoryRows(node, t), [node, t])
-      const total = node.childCount !== undefined ? node.childCount : (node.children || []).length
-      const denominator = node.size || 1
+    /**
+     * Every direct subdirectory of the focused directory, in size order, with
+     * no folding. `listing.dirTruncated` counts rows left out by the Host's
+     * row cap, and says so instead of pretending they were `(other)`.
+     */
+    function DirectoryList({ listing, t, onDive, onCopy, hover, onHover }) {
+      const dirs = listing.dirs ?? []
+      const total = listing.dirCount ?? dirs.length
+      const denominator = listing.size || 1
       return h('section', { className: 'duw-section' },
         h('h3', null, `${t('dirsLabel')} `, h('span', { className: 'duw-count' }, `(${fmtCount(total)})`)),
-        rows.length === 0
+        dirs.length === 0
           ? h('div', { className: 'duw-empty' }, t('noDirs'))
-          : rows.map((row) => h(ListRow, {
-            key: `${row.name}:${row.path ?? ''}`,
-            swatch: row.isOther ? 'var(--dsw-alias-state-idle-primary)' : sectorColour(row.index ?? 0, 1),
-            name: row.name,
-            title: row.isOther ? t('othersHint') : (row.path ?? row.name),
-            ratio: (row.size / denominator) * 100,
+          : dirs.map((dir, index) => h(ListRow, {
+            key: dir.path ?? `${dir.name}:${index}`,
+            swatch: sectorColour(index, 1),
+            name: dir.name,
+            title: dir.path ?? dir.name,
+            ratio: (dir.size / denominator) * 100,
             meta: h('span', null,
-              h('span', null, fmtSize(row.size)),
+              h('span', null, fmtSize(dir.size)),
               h('br'),
-              row.isOther
-                ? `${fmtPercent(percent(row.size, denominator))} · ${t('dirsCount', { n: fmtCount(row.count) })}`
-                : fmtPercent(percent(row.size, denominator))),
-            onOpen: row.isOther ? undefined : () => onDive(row.path),
-            onCopy: row.isOther ? undefined : () => onCopy(row.path),
-            hovered: hover !== null && row.path === hover,
-            onHover: row.isOther ? undefined : (inside) => onHover(inside ? row.path : null),
+              fmtPercent(percent(dir.size, denominator))),
+            onOpen: () => onDive(dir.path),
+            onCopy: () => onCopy(dir.path),
+            hovered: hover !== null && dir.path === hover,
+            onHover: (inside) => onHover?.(inside ? dir.path : null),
             t,
           })),
+        listing.dirTruncated > 0
+          ? h('div', { className: 'duw-empty' }, t('truncatedRows', { n: fmtCount(listing.dirTruncated) }))
+          : null,
       )
     }
 
-    function FileList({ node, files, filesError, t, onCopy, path, onRetry }) {
-      const denominator = node?.size || 1
-      const total = files === null ? '—' : fmtCount(files.total || 0)
-      let body
-      if (filesError !== null) {
-        body = h('div', { className: 'duw-empty' },
-          `${t('filesError')} `,
-          h('button', { type: 'button', className: 'duw-link', onClick: onRetry }, t('retry')))
-      } else if (files === null) {
-        body = h('div', { className: 'duw-empty' }, t('loading'))
-      } else if (files.files.length === 0) {
-        body = h('div', { className: 'duw-empty' }, t('noFiles'))
-      } else {
-        body = files.files.map((file) => h(ListRow, {
-          key: `${file.name}:${file.isOther ? 'other' : 'file'}`,
-          swatch: file.isOther ? 'var(--dsw-alias-label-secondary)' : 'var(--dsw-alias-state-idle-primary)',
-          name: file.isOther ? t('others') : file.name,
-          title: file.isOther ? t('othersFilesHint') : file.name,
-          ratio: (file.size / denominator) * 100,
-          meta: h('span', null,
-            h('span', null, fmtSize(file.size)),
-            h('br'),
-            file.isOther
-              ? `${fmtPercent(percent(file.size, denominator))} · ${t('filesCount', { n: fmtCount(file.count) })}`
-              : fmtPercent(percent(file.size, denominator))),
-          onOpen: undefined,
-          onCopy: file.isOther ? undefined : () => onCopy(joinPath(path, file.name)),
-          t,
-        }))
-      }
+    /**
+     * Every direct file of the focused directory, largest first, with no
+     * folding. Long lists scroll with the panel.
+     */
+    function FileList({ listing, t, onCopy, path }) {
+      const files = listing.files ?? []
+      const denominator = listing.size || 1
       return h('section', { className: 'duw-section' },
-        h('h3', null, `${t('filesLabel')} `, h('span', { className: 'duw-count' }, `(${total})`)),
-        body,
+        h('h3', null, `${t('filesLabel')} `, h('span', { className: 'duw-count' }, `(${fmtCount(listing.fileTotal ?? files.length)})`)),
+        files.length === 0
+          ? h('div', { className: 'duw-empty' }, t('noFiles'))
+          : files.map((file, index) => h(ListRow, {
+            key: `${file.name}:${index}`,
+            swatch: 'var(--dsw-alias-state-idle-primary)',
+            name: file.name,
+            title: file.name,
+            ratio: (file.size / denominator) * 100,
+            meta: h('span', null,
+              h('span', null, fmtSize(file.size)),
+              h('br'),
+              fmtPercent(percent(file.size, denominator))),
+            onOpen: undefined,
+            onCopy: () => onCopy(joinPath(path, file.name)),
+            t,
+          })),
+        listing.filesTruncated > 0
+          ? h('div', { className: 'duw-empty' }, t('truncatedRows', { n: fmtCount(listing.filesTruncated) }))
+          : null,
       )
     }
 
     // ── path bar ────────────────────────────────────────────────────────────
 
-    function PathBar({ path, t, onGo, onUp, onAnalyze, busy, compact }) {
+    function PathBar({ path, t, onGo, onUp, onAnalyze, busy, compact, middle, onOpenMain }) {
       const [editing, setEditing] = React.useState(false)
       const [draft, setDraft] = React.useState('')
       const inputRef = React.useRef(null)
@@ -601,12 +664,12 @@ window.__ModuleLoader__.load({
       const beginEdit = () => {
         setDraft(path ?? '')
         setEditing(true)
-        window.setTimeout(() => inputRef.current?.select(), 0)
       }
 
       React.useEffect(() => {
         if (!editing) return
         inputRef.current?.focus()
+        inputRef.current?.select()
       }, [editing])
 
       const commit = () => {
@@ -631,6 +694,7 @@ window.__ModuleLoader__.load({
                 commit()
               } else if (event.key === 'Escape') {
                 event.preventDefault()
+                event.stopPropagation()
                 setEditing(false)
               }
             },
@@ -664,6 +728,14 @@ window.__ModuleLoader__.load({
               }, `${part}/`)
             }),
           ),
+        middle ?? null,
+        onOpenMain === undefined ? null : h('button', {
+          type: 'button',
+          className: 'duw-btn',
+          title: t('openInMain'),
+          'aria-label': t('openInMain'),
+          onClick: () => onOpenMain(),
+        }, h(OpenMainIcon)),
         h('button', {
           type: 'button', className: 'duw-btn', title: t('up'), 'aria-label': t('up'),
           disabled: up === null, onClick: () => onUp(),
@@ -672,6 +744,18 @@ window.__ModuleLoader__.load({
           type: 'button', className: 'duw-btn', title: t('rebuild'), 'aria-label': t('rebuild'),
           disabled: busy === true, onClick: () => onAnalyze(true),
         }, '↻'),
+      )
+    }
+
+    /** Sidebar button: open the current view in the main panel. */
+    function OpenMainIcon({ size = 14 }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', fill: 'none',
+        stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round',
+        'stroke-linejoin': 'round', 'aria-hidden': true,
+      },
+        h('rect', { x: 1.5, y: 2.5, width: 8, height: 11, rx: 1.5 }),
+        h('path', { d: 'M10.5 5.5h4M11.5 3.5l3 2-3 2' }),
       )
     }
 
@@ -706,24 +790,79 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'duw-msg' }, h('div', { className: 'duw-sub' }, t('loading')))
     }
 
-    // ── the tab ─────────────────────────────────────────────────────────────
+    /** Subdirectory + file sections with the shared footer. */
+    function ListSections({ model, t, showCache, footKey }) {
+      const { listing, path, hover, setHover } = model
+      if (listing === null) return null
+      return h(React.Fragment, null,
+        h(DirectoryList, {
+          listing, t, hover,
+          onDive: (target) => { void model.load(target) },
+          onCopy: model.copyPath,
+          onHover: setHover,
+        }),
+        h(FileList, {
+          listing, t, path,
+          onCopy: model.copyPath,
+        }),
+        h('div', { className: 'duw-foot' },
+          h('div', null, t(footKey ?? 'footHint')),
+          showCache && model.cache?.nodes
+            ? h('div', { className: 'duw-cache-line' }, t('cachedNodes', { n: fmtCount(model.cache.nodes) }))
+            : null),
+      )
+    }
 
-    function DuwPanel({ t }) {
-      const model = useDuwModel(t)
+    /** Inline header stats: total size, recursive files, direct files. */
+    function StatsLine({ model, t, inline }) {
+      const node = model.node
+      const listing = model.listing
+      if (node === null) return null
+      const direct = listing === null ? '—' : fmtCount(listing.fileTotal ?? listing.files?.length ?? 0)
+      return h('div', { className: inline ? 'duw-stats duw-stats-inline' : 'duw-stats duw-stats-row' },
+        h('b', null, fmtSize(node.size)),
+        ` · ${t('filesRecursive', { n: fmtCount(node.count) })}`,
+        ` · ${t('filesDirect', { n: direct })}`,
+      )
+    }
+
+    // ── right-sidebar tab ───────────────────────────────────────────────────
+
+    function SidebarPanel({ t, sessionId, useTabInfo, onOpenMain }) {
+      const model = useDuwModel(t, 'sidebar')
+      const tab = useTabInfo()
+      const visible = tab?.tab?.visible === true
+      const visibleRef = React.useRef(false)
+      const sessionRef = React.useRef(null)
       const rootRef = React.useRef(null)
-      const [compact, setCompact] = React.useState(false)
-      const [hover, setHover] = React.useState(null)
+      const [compact, setCompact] = React.useState(true)
 
       React.useEffect(() => {
         const element = rootRef.current
         if (!element) return undefined
         const observer = new ResizeObserver((entries) => {
           const width = entries[0]?.contentRect?.width ?? 0
-          setCompact(width > 0 && width < SIDE_MIN)
+          setCompact(width > 0 && width < 560)
         })
         observer.observe(element)
         return () => observer.disconnect()
       }, [])
+
+      // Each time the tab becomes visible (or the session's workspace
+      // changes), start again at the workspace root and force a rescan.
+      React.useEffect(() => {
+        if (sessionRef.current !== sessionId) {
+          sessionRef.current = sessionId
+          visibleRef.current = false
+        }
+        if (!visible) {
+          visibleRef.current = false
+          return
+        }
+        if (visibleRef.current) return
+        visibleRef.current = true
+        void model.openWorkspace(sessionId)
+      }, [visible, sessionId, model.openWorkspace])
 
       const busy = model.phase === 'scanning'
       const onKeyDown = (event) => {
@@ -738,7 +877,7 @@ window.__ModuleLoader__.load({
       }
 
       return h('div', {
-        className: `duw-root${compact ? ' duw-compact' : ''}`,
+        className: `duw-root duw-side-page${compact ? ' duw-compact' : ''}`,
         ref: rootRef,
         tabIndex: 0,
         onKeyDown,
@@ -749,40 +888,14 @@ window.__ModuleLoader__.load({
           onGo: (target) => { void model.navigate(target) },
           onUp: model.goUp,
           onAnalyze: (rebuild) => { void model.analyze(rebuild) },
+          onOpenMain,
         }),
-        model.node === null ? null : h('div', { className: 'duw-stats' },
-          h('b', null, fmtSize(model.node.size)),
-          ` · ${t('filesRecursive', { n: fmtCount(model.node.count) })}`,
-          h('span', { className: 'duw-cache' },
-            ` · ${t('filesDirect', { n: model.files === null ? '—' : fmtCount(model.files.total) })}`),
-        ),
-        model.phase === 'app' && model.node !== null
-          ? h('div', { className: 'duw-body' },
-            h('div', { className: 'duw-chart-col' },
-              h(Sunburst, {
-                node: model.node, t,
-                onDive: (target) => { void model.load(target) },
-                onUp: model.goUp,
-                hover,
-                onHover: setHover,
-              })),
-            h('aside', { className: 'duw-side' },
-              h(DirectoryList, {
-                node: model.node, t, hover,
-                onHover: setHover,
-                onDive: (target) => { void model.load(target) },
-                onCopy: model.copyPath,
-              }),
-              h(FileList, {
-                node: model.node, files: model.files, filesError: model.filesError,
-                t, path: model.path, onCopy: model.copyPath, onRetry: model.reloadFiles,
-              }),
-              h('div', { className: 'duw-foot' },
-                h('div', null, t('footHint')),
-                model.cache?.nodes
-                  ? h('div', { className: 'duw-cache-line' }, t('cachedNodes', { n: fmtCount(model.cache.nodes) }))
-                  : null),
-            ),
+        model.phase === 'app' && model.listing !== null
+          ? h(StatsLine, { model, t, inline: false })
+          : null,
+        model.phase === 'app' && model.listing !== null
+          ? h('div', { className: 'duw-scroll' },
+            h(ListSections, { model, t, showCache: true, footKey: 'footHintSidebar' }),
           )
           : h(MessagePane, {
             kind: model.phase, path: model.path, t, error: model.error, scan: model.scan,
@@ -812,6 +925,90 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ── main panel ──────────────────────────────────────────────────────────
+
+    function MainPanel({ t }) {
+      const model = useDuwModel(t, 'main')
+      const rootRef = React.useRef(null)
+      const [compact, setCompact] = React.useState(false)
+
+      React.useEffect(() => {
+        const element = rootRef.current
+        if (!element) return undefined
+        const observer = new ResizeObserver((entries) => {
+          const width = entries[0]?.contentRect?.width ?? 0
+          setCompact(width > 0 && width < 760)
+        })
+        observer.observe(element)
+        return () => observer.disconnect()
+      }, [])
+
+      const busy = model.phase === 'scanning'
+      const onKeyDown = (event) => {
+        const target = event.target
+        const typing = target instanceof HTMLElement
+          && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+        if (typing) return
+        if (event.key === 'Escape' || event.key === 'Backspace') {
+          event.preventDefault()
+          model.goUp()
+        }
+      }
+
+      const headerStats = model.phase === 'app' && model.node !== null
+        ? h(StatsLine, { model, t, inline: true })
+        : null
+
+      return h('div', {
+        className: `duw-root duw-main-page${compact ? ' duw-compact' : ''}`,
+        ref: rootRef,
+        tabIndex: 0,
+        onKeyDown,
+      },
+        h('style', null, CSS),
+        h('header', { className: 'duw-header' },
+          h('button', {
+            type: 'button',
+            className: 'duw-brand',
+            title: t('homeTitle'),
+            onClick: () => { void model.navigate(model.home || '/') },
+          }, 'duw'),
+          h(PathBar, {
+            path: model.path, t, busy, compact,
+            middle: headerStats,
+            onGo: (target) => { void model.navigate(target) },
+            onUp: model.goUp,
+            onAnalyze: (rebuild) => { void model.analyze(rebuild) },
+          }),
+        ),
+        model.phase === 'app' && model.node !== null && model.listing !== null
+          ? h('div', { className: 'duw-main-body' },
+            h('div', { className: 'duw-chart-col' },
+              h(Sunburst, {
+                node: model.node, t,
+                onDive: (target) => { void model.load(target) },
+                onUp: model.goUp,
+                hover: model.hover,
+                onHover: model.setHover,
+              })),
+            h('aside', { className: 'duw-side-panel' },
+              h(ListSections, { model, t, showCache: true }),
+            ),
+          )
+          : h(MessagePane, {
+            kind: model.phase, path: model.path, t, error: model.error, scan: model.scan,
+            onAnalyze: (rebuild) => { void model.analyze(rebuild) },
+            onRetry: () => { void model.load(model.path ?? '/') },
+          }),
+        model.toast === null ? null : h('div', { className: 'duw-toast', role: 'status', 'aria-live': 'polite' }, model.toast),
+      )
+    }
+
+    /** Left-sidebar panel icon. */
+    function PanelIcon({ size = 16 }) {
+      return h(Glyph, { size })
+    }
+
     // ── styles ──────────────────────────────────────────────────────────────
     //
     // Theme tokens only; the sector palette is artwork and keeps its own hues.
@@ -819,7 +1016,7 @@ window.__ModuleLoader__.load({
     const CSS = `
 .duw-root{position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size-secondary, 13px);line-height:1.45}
 .duw-root:focus-visible{outline:1px solid var(--dsw-alias-brand-primary);outline-offset:-1px}
-.duw-bar{flex:none;display:flex;align-items:center;gap:4px;padding:5px 6px;border-bottom:.5px solid var(--dsw-alias-border-l1);min-width:0}
+.duw-bar{flex:none;display:flex;align-items:center;gap:4px;padding:5px 6px;min-width:0}
 .duw-crumbs{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:0;overflow:hidden;white-space:nowrap;cursor:text;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
 .duw-crumb{flex:0 0 auto;border:none;background:none;padding:2px 1px;border-radius:4px;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer;max-width:14em;overflow:hidden;text-overflow:ellipsis}
 .duw-crumb:hover{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
@@ -830,15 +1027,24 @@ window.__ModuleLoader__.load({
 .duw-btn{flex:0 0 auto;width:24px;height:24px;display:flex;align-items:center;justify-content:center;border-radius:5px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);cursor:pointer;font-size:13px;line-height:1;padding:0}
 .duw-btn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2)}
 .duw-btn:disabled{opacity:.35;cursor:default}
-.duw-stats{flex:none;padding:4px 10px;font-size:11px;color:var(--dsw-alias-label-secondary);border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.duw-stats{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .duw-stats b{color:var(--dsw-alias-label-primary);font-weight:600}
+.duw-stats-inline{margin-left:auto;padding-left:8px;min-width:0}
+.duw-stats-row{padding:4px 10px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .duw-cache{opacity:.75}
-.duw-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:row}
-.duw-chart-col{flex:1 1 58%;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;padding:4px}
+.duw-side-page{border-top:.5px solid var(--dsw-alias-border-l1)}
+.duw-side-page .duw-bar{padding:5px 8px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.duw-scroll{flex:1 1 auto;min-height:0;overflow:auto}
+.duw-main-page{height:100%}
+.duw-header{flex:none;display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);min-width:0}
+.duw-brand{flex:none;border:none;background:none;padding:2px 4px;border-radius:4px;font-size:14px;font-weight:600;letter-spacing:.04em;color:var(--dsw-alias-brand-primary);cursor:pointer;font-family:inherit}
+.duw-brand:hover{background:var(--dsw-alias-bg-layer-2)}
+.duw-main-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:row}
+.duw-chart-col{flex:0 1 60%;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;padding:10px}
 .duw-chart{position:relative;width:100%;height:100%;min-height:0;display:flex;align-items:center;justify-content:center}
 .duw-chart svg{width:100%;height:100%;max-height:100%;display:block}
 .duw-tip{position:absolute;pointer-events:none;z-index:5;background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);border-radius:6px;padding:5px 8px;font-size:11px;color:var(--dsw-alias-label-primary);max-width:228px;word-break:break-all;box-shadow:0 4px 14px rgba(0,0,0,.18)}
-.duw-side{flex:0 0 42%;min-width:0;border-left:.5px solid var(--dsw-alias-border-l1);overflow:auto;display:flex;flex-direction:column;min-height:0}
+.duw-side-panel{flex:0 0 38%;min-width:300px;max-width:560px;border-left:.5px solid var(--dsw-alias-border-l1);overflow:auto;display:flex;flex-direction:column;min-height:0}
 .duw-section{padding:7px 10px 5px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .duw-section h3{margin:0 0 4px;font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--dsw-alias-label-secondary);font-weight:600}
 .duw-count{font-weight:400;text-transform:none;letter-spacing:0;opacity:.8;margin-left:4px}
@@ -859,8 +1065,6 @@ window.__ModuleLoader__.load({
 .duw-empty{padding:2px 0;color:var(--dsw-alias-label-secondary);font-style:italic;font-size:11px}
 .duw-foot{padding:6px 10px;color:var(--dsw-alias-label-secondary);font-size:10.5px;opacity:.85}
 .duw-cache-line{opacity:.75;margin-top:2px}
-.duw-link{border:none;background:none;padding:0 2px;color:var(--dsw-alias-brand-primary);font:inherit;cursor:pointer;text-decoration:underline}
-.duw-link:hover{filter:brightness(1.1)}
 .duw-msg{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px 16px}
 .duw-msg h2{margin:0;font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary)}
 .duw-msg .duw-sub{color:var(--dsw-alias-label-secondary);font-size:11.5px;max-width:34em}
@@ -875,9 +1079,9 @@ window.__ModuleLoader__.load({
 @keyframes duw-spin{to{transform:rotate(360deg)}}
 .duw-toast{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);max-width:86%;background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);padding:5px 10px;border-radius:6px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;z-index:9;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 .duw-tab-title{display:inline-flex;align-items:center;gap:4px;font-size:12px}
-.duw-compact .duw-body{flex-direction:column}
-.duw-compact .duw-chart-col{flex:0 1 330px;height:min(330px,42vh);min-height:200px;padding:4px 8px}
-.duw-compact .duw-side{flex:1 1 auto;border-left:none;border-top:.5px solid var(--dsw-alias-border-l1)}
+.duw-compact .duw-main-body{flex-direction:column}
+.duw-compact .duw-chart-col{flex:0 0 auto;height:min(360px,42vh);min-height:200px;padding:4px 8px}
+.duw-compact .duw-side-panel{flex:1 1 auto;max-width:none;min-width:0;border-left:none;border-top:.5px solid var(--dsw-alias-border-l1)}
 @media (prefers-reduced-motion: reduce){.duw-spinner{animation-duration:2.4s}}
 `
 
@@ -894,9 +1098,6 @@ window.__ModuleLoader__.load({
       root: '文件系统根目录',
       dirsLabel: '子目录',
       filesLabel: '文件',
-      others: '(其他)',
-      othersHint: '更小的目录聚合',
-      othersFilesHint: '更小的文件聚合',
       noDirs: '没有子目录',
       noFiles: '没有文件',
       loading: '读取中…',
@@ -910,14 +1111,18 @@ window.__ModuleLoader__.load({
       copyFailed: '复制失败',
       copyPath: '复制路径',
       notDir: '不是目录',
+      noWorkspace: '无法解析当前会话的工作区目录',
+      scanBusy: '扫描队列繁忙，请稍后再试',
+      openInMain: '在主面板打开',
+      homeTitle: '回到默认目录',
       cachedNodes: '索引规模：{n} 个目录（全局）',
       filesRecursive: '递归 {n} 个文件',
       filesDirect: '直属 {n} 个文件',
-      filesError: '文件列表读取失败',
       enterRow: '{name}，{meta}，进入',
+      truncatedRows: '另有 {n} 项超出显示上限，未列出',
       filesCount: '{n} 个文件',
-      dirsCount: '{n} 个目录',
       footHint: '点扇区或行下钻 · 点圆心或 ↑ 返回 · Esc / Backspace 也可返回',
+      footHintSidebar: '点行进入下级 · ↑ 返回上一级 · Esc / Backspace 也可返回',
     }
 
     const en = {
@@ -931,9 +1136,6 @@ window.__ModuleLoader__.load({
       root: 'Filesystem root',
       dirsLabel: 'Subdirectories',
       filesLabel: 'Files',
-      others: '(others)',
-      othersHint: 'smaller directories aggregated',
-      othersFilesHint: 'smaller files aggregated',
       noDirs: 'No subdirectories',
       noFiles: 'No files',
       loading: 'Loading…',
@@ -947,14 +1149,18 @@ window.__ModuleLoader__.load({
       copyFailed: 'Copy failed',
       copyPath: 'Copy path',
       notDir: 'Not a directory',
+      noWorkspace: "Could not resolve this session's workspace directory",
+      scanBusy: 'A scan is already running; try again shortly',
+      openInMain: 'Open in main panel',
+      homeTitle: 'Go to default directory',
       cachedNodes: 'Index size: {n} dirs (global)',
       filesRecursive: '{n} files (recursive)',
       filesDirect: '{n} direct files',
-      filesError: 'Could not read the file list',
       enterRow: '{name}, {meta}, open',
+      truncatedRows: '{n} more entries exceed the display limit and are not listed',
       filesCount: '{n} files',
-      dirsCount: '{n} dirs',
       footHint: 'Click a slice or row to dive in · click the center or ↑ to go up · Esc / Backspace also goes up',
+      footHintSidebar: 'Click a row to open it · ↑ goes up a level · Esc / Backspace also goes up',
     }
 
     return {
@@ -962,6 +1168,12 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'duw: dictionaries')
         const t = ctx.locale.bind(NS)
+
+        /** Open the main panel from the right sidebar tab. */
+        const openMain = () => {
+          const layout = ctx.get('layout')
+          if (layout !== undefined) layout.selectPanel(PANEL_ID)
+        }
 
         // One tab type in the right sidebar. The standard guide card opens it;
         // `keepMounted` keeps the last view while the user looks elsewhere.
@@ -984,13 +1196,28 @@ window.__ModuleLoader__.load({
           name: 'sidebar.right.pane.tab',
           key: TYPE_ID,
           locale: NS,
-        }, () => h(DuwPanel, { t }))), 'duw: tab body')
+          inject: (sessionId) => ({ sessionId }),
+        }, (props) => h(SidebarPanel, { ...props, t, onOpenMain: openMain }))), 'duw: tab body')
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
           name: 'sidebar.right.pane.tab.title',
           key: TYPE_ID,
           locale: NS,
         }, () => h(TabTitle, { t }))), 'duw: tab title')
+
+        // Left-sidebar entry + main panel (the full duw page).
+        ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist',
+          id: PANEL_ID,
+          order: 40,
+          label: () => t('tabTitle'),
+        }, (owner) => h(PanelIcon, { size: owner?.size ?? 16 }))), 'duw: sidebar entry')
+
+        ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
+          name: 'main',
+          key: PANEL_ID,
+          locale: NS,
+        }, () => h(MainPanel, { t }))), 'duw: main panel')
       },
     }
   },
