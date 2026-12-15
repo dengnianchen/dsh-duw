@@ -1,6 +1,6 @@
 # 磁盘空间 · @dyapple/dsh-duw
 
-把 [duw](https://github.com/dengnianchen/duw)（disk usage, web）迁移成 DSH 插件：右侧栏多一个**磁盘空间**标签页，太阳图看目录占用，点扇区逐层下钻；同时把同一份索引暴露成 `duw_scan` / `duw_list` / `duw_status` 三个 Agent 工具。
+把 [duw](https://github.com/dengnianchen/duw)（disk usage, web）迁移成 DSH 插件：右侧栏多一个**磁盘空间**标签页（打开即重扫当前工作区，只列子目录与文件），左侧栏同名入口打开主面板（沿用原 duw 网页布局：太阳图 + 完整列表）；同时把同一份索引暴露成 `duw_scan` / `duw_list` / `duw_status` 三个 Agent 工具。
 
 不再是独立的 Python HTTP 服务：扫描引擎用 Node 重写进宿主，页面用 React 重写进客户端，不再占端口、不用起后台进程。
 
@@ -21,26 +21,37 @@
 插件页 → **添加插件**，填入：
 
 ```
-github:dengnianchen/dsh-duw#v0.1.0-alpha.1
+github:dengnianchen/dsh-duw#v0.1.0-alpha.2
 ```
 
 或者让 Agent 装同一个规格：
 
 ```text
-plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-alpha.1
+plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-alpha.2
 ```
 
 要求：DSH `0.2.2-rc.3` 或兼容版本，Node ≥ 20。
 
 ## 用法
 
-1. 打开任意会话，展开右侧栏，切到 **开始**；
-2. 点 **磁盘空间**（副标题"太阳图看目录占用，逐层下钻"）；
-3. 标签页里：顶部是可点击的面包屑，点当前路径末段可直接编辑路径；点扇区或子目录行进入下一层，点圆心或 **↑** 返回上一级，**↻** 重新扫描当前目录。
+### 右侧栏标签页（列表）
 
-首次打开时，如果本机跑过 duw（`~/.cache/duw/tree.json.gz` 存在），索引会**免费导入**，不需要重扫；否则从 `$HOME` 开始显示"尚未分析"，点 **立即分析** 走一次并行扫描。
+1. 打开任意会话，展开右侧栏，切到 **开始**，点 **磁盘空间**；
+2. 标签页默认打开**当前会话的工作区根目录**，并**自动重扫**该目录（进度显示在面板里）；
+3. 只列子目录与文件，不显示太阳图；点行下钻，点面包屑跳转，**↑** 返回上一级，**↻** 重新扫描；
+4. 顶部 **⧉ 在主面板打开** 按钮切到主面板。
 
-右侧列表按 duw 的规则收敛：子目录 ≤10 个全列，否则列出所有 ≥1 GiB 的，再用最大的小目录补到 10 个，其余折叠成 `(其他)`；文件 ≤20 个全列，否则列出所有 ≥100 MiB 的，再补到 10 个，其余折叠成 `(others)`。
+### 主面板与左侧栏入口
+
+点左侧栏的 **磁盘空间**（或从右侧栏标签页点"在主面板打开"）打开主面板，布局与原 duw 网页一致：左侧太阳图、右侧子目录/文件列表，顶部是 `duw` 标志、路径栏、统计与操作按钮。默认打开 `$HOME`，或**最近一次在主面板中访问的路径**（由宿主持久化在 `<DSH_HOME>/duw/ui-state.json`）。太阳图点扇区下钻、点圆心返回；列表与图表悬停互相高亮。
+
+### 列表规则
+
+两个面板的子目录与文件列表都**完整展开**：不按数量/大小折叠、不出现 `(其他)`，行数超出显示上限（默认 5000 行/列表）时滚动，并在列表末尾明确提示还有多少项未列出。
+
+### 索引
+
+首次打开时，如果本机跑过 duw（`~/.cache/duw/tree.json.gz` 存在）且插件尚无自己的索引，会**免费导入**，不需要重扫；否则在尚未扫描的目录上显示"尚未分析"，点 **立即分析** 走一次并行扫描。
 
 ## Agent 工具
 
@@ -49,7 +60,7 @@ plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-a
 | 工具 | 参数 | 返回 |
 |---|---|---|
 | `duw_scan` | `path`（必填）、`rebuild`、`waitSeconds`（0–120，默认 30） | `status`/`done`/`cached`、`sizeText`、`fileCount`（递归文件数）、`dirCount`（下层目录数）、`top`（最大 8 个子目录）；`done: false` 表示仍在扫描 |
-| `duw_list` | `path`（必填）、`limit`（1–200，默认 20） | 已索引时给出 `dirs`（子目录递归大小与占比）、`dirCount`（直属子目录数）、`fileCount`（递归文件数）、`directFiles`；未索引时 `indexed: false` 并提示先扫描 |
+| `duw_list` | `path`（必填）、`limit`（1–200，默认 20） | 已索引时给出 `dirs`（最大的若干个，递归大小与占比）、`dirCount`（直属子目录总数）、`fileCount`（递归文件数）、`directFiles`（按大小排序的直属文件，最多 `limit` 个）；未索引时 `indexed: false` 并提示先扫描 |
 | `duw_status` | 无 | `status`/`root`、`sizeText`、`fileCount`、`dirCount`、`cache`（节点数/路径/载入时间）、`currentRoot` |
 
 典型用法：`duw_scan /data` → `duw_list /data` 看哪个子目录最大 → 继续 `duw_list` 下钻。
@@ -66,6 +77,7 @@ plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-a
 | `concurrency` | `64` | 并行遍历的目录数，1–256 |
 | `importLegacy` | `true` | 自己没有索引时，从 `~/.cache/duw/tree.json.gz` 导入一次 |
 | `maxDepth` | `8` | 页面能请求的最深环数，1–8 |
+| `maxListRows` | `5000` | 每个列表最多渲染的行数，50–20000；超出部分在列表末尾提示 |
 
 ```yaml
 - id: duw
@@ -90,11 +102,12 @@ plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-a
 |---|---|
 | `scan_dir` / `scan_self` / `parallel_scan` | `lib/engine.mjs` 的单队列并行遍历（worker 数 = `concurrency`） |
 | `build_tree_reuse`（只复用顶层） | 每个目录都检查并复用已索引子树 |
-| `view_node` / `list_files` | 同名逻辑的原样移植（300 子节点 / 8000 节点预算） |
+| `view_node`（太阳图切片） | 同名逻辑的原样移植（300 子节点 / 8000 节点预算） |
+| `list_files`（旧列表折叠） | 页面改用 `/listing` 全量列表；工具的 `duw_list` 按 `limit` 取前若干项 |
 | `NODES` / `merge_subtree` / `recompute_up` | `Map` + 相同的合并与向上传播 |
 | `tree.json.gz` | 同格式，字段改为 camelCase；可从旧缓存转换 |
-| `PAGE`（HTML + 原生 JS） | `client.js` 的 React 组件（太阳图弧线、面包屑、折叠规则一致） |
-| `/api/status`、`/api/subtree`… | `/dsh-duw/status`、`/dsh-duw/subtree`…（同源、走 DSH 会话鉴权） |
+| `PAGE`（HTML + 原生 JS） | `client.js` 的 React 组件：主面板保留原布局；右侧栏标签页为列表视图 |
+| `/api/status`、`/api/subtree`… | `/dsh-duw/status`、`/dsh-duw/listing`、`/dsh-duw/workspace`、`/dsh-duw/ui-state`…（同源、走 DSH 会话鉴权） |
 | 独立 HTTP 服务、`--host/--port`、CLI | 不再需要；宿主就是服务 |
 
 ## 限制

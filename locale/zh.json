@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "磁盘空间",
-    "description": "右侧栏新增「磁盘空间」标签页：太阳图显示目录占用，点扇区逐层下钻，右侧列出子目录与文件；首次扫描后所有下钻都是内存切片，秒开。Agent 可用 duw_scan、duw_list、duw_status 查询同一份索引。索引默认存在 <DSH_HOME>/duw，可从 ~/.cache/duw 的旧缓存免费导入。",
+    "description": "右侧栏「磁盘空间」标签页打开当前会话的工作区根目录并自动重扫，只列子目录与文件（不显示太阳图），右上角按钮可跳到主面板；左侧栏同一入口打开主面板，按原 duw 网页布局展示太阳图与完整列表，默认 $HOME 或最近一次在主面板访问的路径。两个面板的子目录与文件列表均完整展开、不折叠为（其他），过长时滚动。Agent 可用 duw_scan、duw_list、duw_status 查询同一份索引。索引默认存在 <DSH_HOME>/duw，可从 ~/.cache/duw 的旧缓存免费导入。",
     "detail": "docs/DETAIL.zh.md"
   }
 }
