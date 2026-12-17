@@ -21,16 +21,16 @@
 插件页 → **添加插件**，填入：
 
 ```
-github:dengnianchen/dsh-duw#v0.1.0-alpha.6
+github:dengnianchen/dsh-duw#v0.1.0-alpha.7
 ```
 
 或者让 Agent 装同一个规格：
 
 ```text
-plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-alpha.6
+plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-alpha.7
 ```
 
-要求：DSH `0.2.2-rc.3` 或兼容版本，Node ≥ 20。
+要求：DSH `0.2.2-rc.3` 或兼容版本（已在 `0.3.0-rc.3` 验证），Node ≥ 20。
 
 ## 用法
 
