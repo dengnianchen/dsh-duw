@@ -128,7 +128,10 @@ export function apply(ctx, rawConfig) {
   /** Apply the browser-trust fence; true when the request was already answered. */
   function rejected(req, res) {
     const connection = ctx.get('connection')
-    if (connection === undefined) return false
+    // DSH 0.3 enforces route `auth` itself (default `required`); the older
+    // advisory `requestRejection` probe is gone. Keep the probe only when the
+    // running version still offers it.
+    if (connection === undefined || typeof connection.requestRejection !== 'function') return false
     const rejection = connection.requestRejection({ headers: req.headers })
     if (rejection === undefined) return false
     sendJson(res, rejection, { ok: false, error: 'untrusted' })
@@ -280,6 +283,7 @@ export function apply(ctx, rawConfig) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: ROUTE_PREFIX,
+    auth: 'required',
     handler: (req, res) => {
       if (rejected(req, res)) return
       try {
