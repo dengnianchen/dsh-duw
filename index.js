@@ -90,7 +90,18 @@ export function apply(ctx, rawConfig) {
       try {
         for (const workspace of registry.list()) {
           if (Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId)) {
+            // DSH 0.4 removed Workspace.path; the directory now lives on the
+            // workspace's default environment. Older releases still expose path.
             if (typeof workspace.path === 'string' && workspace.path !== '') return workspace.path
+            const environmentId = workspace.defaultEnvironmentId
+            if (environmentId !== undefined) {
+              try {
+                const directory = registry.environments?.mainDirectory?.(environmentId)
+                if (typeof directory === 'string' && directory !== '') return directory
+              } catch {
+                // Fall through to the live-session lookup.
+              }
+            }
           }
         }
       } catch {
