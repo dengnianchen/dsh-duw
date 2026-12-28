@@ -21,7 +21,7 @@
 插件页 → **添加插件**，填入：
 
 ```
-github:dengnianchen/dsh-duw#v0.1.0-alpha.7
+github:dengnianchen/dsh-duw#v0.1.0-alpha.8
 ```
 
 或者让 Agent 装同一个规格：
@@ -30,7 +30,9 @@ github:dengnianchen/dsh-duw#v0.1.0-alpha.7
 plugin_manager action=install_bundle target=github:dengnianchen/dsh-duw#v0.1.0-alpha.7
 ```
 
-要求：DSH `0.2.2-rc.3` 或兼容版本（已在 `0.3.0-rc.3` 验证），Node ≥ 20。
+要求：DSH `0.2.2-rc.3` 或兼容版本（已在 `0.3.0-rc.3`、`0.4.0-rc.1` 验证），Node ≥ 20。
+
+> DSH 0.4 起 `Workspace.path` 被移除，工作区目录改由默认环境提供。0.1.0-alpha.8 改用 `workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)` 解析并保留旧版 `path` 回落，冷会话的磁盘空间视图不再丢失工作区根目录。
 
 ## 用法
 
